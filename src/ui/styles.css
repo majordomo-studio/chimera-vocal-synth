@@ -1262,6 +1262,18 @@ button.primary.large {
 .s-tube { grid-area: tube; }
 .s-folds { grid-area: folds; }
 .s-spec { grid-area: spec; }
+
+.right-play :is(.s-tube, .s-folds, .s-spec) > .screen-head {
+  column-gap: 8px;
+}
+
+.right-play :is(.s-tube, .s-folds, .s-spec) > .screen-head :is(.screen-title, .screen-sub) {
+  color: var(--label);
+  font: 500 11px ui-monospace, monospace;
+  letter-spacing: normal;
+  text-shadow: none;
+  text-transform: none;
+}
 .s-vowels { grid-area: vowels; }
 .s-voice { grid-area: voice; }
 .s-keys { grid-area: keys; }
