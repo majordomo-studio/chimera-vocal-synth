@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { recording } from "../../song/record.ts";
 import { AnatomyRenderer, type FaceView, type HandleId, type Slot } from "../render/anatomy.ts";
+import { compactTractReadouts } from "../render/readouts.ts";
 import { Glow } from "../render/vector.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { sameBody } from "../body.ts";
@@ -12,7 +13,7 @@ import { V } from "../colors.ts";
 import type { HumanArtic, HumanFrame } from "../../wasm/types.ts";
 import type { TelemetryMessage } from "../../worklet/protocol.ts";
 
-/** What the four readouts under the chin show; a mode can pass its own. */
+/** What the four articulator readouts show; a mode can pass its own. */
 export type SlotsFn = (m: VoiceModel, a: HumanArtic, f: HumanFrame, formants: number[], tele: TelemetryMessage | null) => Slot[];
 /** The small lines under the formants; a mode can pass its own. */
 export type InfoFn = (m: VoiceModel, f: HumanFrame, tele: TelemetryMessage | null) => string[];
@@ -81,7 +82,7 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
       h = b.height;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      r.resize(w, h);
+      r.resize(w, h, compactTractReadouts(wrap));
     };
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);

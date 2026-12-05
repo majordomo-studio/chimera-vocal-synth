@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Anatomy3D } from "../render/anatomy3d.ts";
 import { Petting } from "../render/petting.ts";
-import { drawReadouts } from "../render/readouts.ts";
+import { compactTractReadouts, drawReadouts, tractDrawingWidth } from "../render/readouts.ts";
 import { recording } from "../../song/record.ts";
 import { Glow, label } from "../render/vector.ts";
 import { engine } from "../../audio/AudioEngine.ts";
@@ -79,7 +79,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     gl.outputColorSpace = THREE.LinearSRGBColorSpace;
     gl.setClearColor(0x000000, 1);
     const r = new Anatomy3D();
-    r.centred = !readoutsRef.current;
+    r.centred = true;
     r.facing = feedRef.current?.facing ?? 1;
     const glow = new Glow();
     const camera = r.camera;
@@ -149,7 +149,8 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     canvas.addEventListener("pointermove", onHover);
     canvas.addEventListener("pointerleave", offHead);
 
-    let w = 0, h = 0, dpr = 1;
+    let w = 0, h = 0, drawingWidth = 0, dpr = 1;
+    let compactReadouts = false;
     const maxDpr = () => Math.min(feedRef.current?.maxDpr ?? 2, window.devicePixelRatio || 1);
     /** a fed head (no settings of its own to keep) goes back to its framing when its pane changes shape */
     let refit = false;
@@ -162,8 +163,10 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
       gl.setPixelRatio(dpr);
-      gl.setSize(Math.max(1, w), Math.max(1, h), false);
-      r.resize(Math.max(1, w), Math.max(1, h));
+      compactReadouts = compactTractReadouts(wrap);
+      drawingWidth = readoutsRef.current ? tractDrawingWidth(w, compactReadouts) : w;
+      gl.setSize(Math.max(1, drawingWidth), Math.max(1, h), false);
+      r.resize(Math.max(1, drawingWidth), Math.max(1, h));
     };
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
@@ -231,7 +234,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
         ctx.globalCompositeOperation = "source-over";
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(glCanvas, 0, 0, canvas.width, canvas.height);
+        ctx.drawImage(glCanvas, 0, 0, Math.round(drawingWidth * dpr), canvas.height);
         cssScale(ctx, w, h);
         if (r.caliper) {
           const [cx, cy] = r.project(r.caliper.x, r.caliper.y, r.caliper.z);
@@ -240,7 +243,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
         if (readouts) {
           const info = infoRef.current(m, f, tele).map((s) => s.toUpperCase());
           const slots = slotsRef.current(m, a, f, formants, tele);
-          drawReadouts(ctx, { w, h, compact: r.compact, slotX: w - Math.min(340, w * 0.42), slotY: h - Math.min(236, h * 0.3) }, formantsRef.current ? formants : [], info, slots);
+          drawReadouts(ctx, w, h, compactReadouts, formantsRef.current ? formants : [], info, slots);
         }
         overlayRef.current?.(ctx, r.faceView(m, f, a), m, f, a, { w, h, dt });
         // the hearts start beside the crown on the side the face looks to, and drift that way

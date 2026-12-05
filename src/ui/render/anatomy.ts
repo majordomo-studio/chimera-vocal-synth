@@ -16,7 +16,7 @@ import type { VoiceModel } from "../analysis.ts";
 import { V, heat, pressureLevel } from "../colors.ts";
 import { beam, beamPts, chaikin, dot, handle, label, ring, seg, type Pt } from "./vector.ts";
 import { buildProfile, Gaze, jawFn, VIEW, type Profile } from "./profile.ts";
-import { drawReadouts, type Slot } from "./readouts.ts";
+import { drawReadouts, tractDrawingWidth, type Slot } from "./readouts.ts";
 import { Expression } from "./expression.ts";
 
 export type { Slot } from "./readouts.ts";
@@ -149,8 +149,7 @@ export class AnatomyRenderer {
   private oy = 0;
   private w = 0;
   private h = 0;
-  /** a narrow screen (a phone): readouts in a row above the head, slots in a row below it */
-  private compact = false;
+  private compactReadouts = false;
   private sparkSeed = 1;
   private geo: Profile | null = null;
   private echoes: Echo[] = [];
@@ -166,18 +165,14 @@ export class AnatomyRenderer {
   }
 
   /** size in CSS px */
-  resize(w: number, h: number): void {
+  resize(w: number, h: number, compactReadouts: boolean): void {
     this.w = w;
     this.h = h;
-    // the readouts need room beside the head; a narrow screen (a phone) moves them above and below it.
-    // A tall desktop screen keeps them beside it: the head is then fitted to the width and centred,
-    // leaving room above and below, where the compact rows ran over the skull.
-    this.compact = w < 560;
-    const padX = 12, padT = this.compact ? 62 : 10, padB = this.compact ? 92 : 8;
-    this.scale = Math.max(1, Math.min((w - 2 * padX) / (HEAD.x1 - HEAD.x0), (h - padT - padB) / (HEAD.y1 - HEAD.y0)));
-    // left-aligned when there is room to spare, so the readouts get the space in front of the face
-    const spare = w - 2 * padX - (HEAD.x1 - HEAD.x0) * this.scale;
-    this.ox = padX + (this.compact ? spare / 2 : Math.min(spare / 2, Math.max(0, spare - 220))) - HEAD.x0 * this.scale;
+    this.compactReadouts = compactReadouts;
+    const padX = 12, padT = 10, padB = 8;
+    const width = tractDrawingWidth(w, compactReadouts) - 2 * padX;
+    this.scale = Math.max(1, Math.min(width / (HEAD.x1 - HEAD.x0), (h - padT - padB) / (HEAD.y1 - HEAD.y0)));
+    this.ox = padX + (width - (HEAD.x1 - HEAD.x0) * this.scale) / 2 - HEAD.x0 * this.scale;
     this.oy = padT + Math.max(0, (h - padT - padB - (HEAD.y1 - HEAD.y0) * this.scale) / 2) + HEAD.y1 * this.scale;
     for (const p of this.particles) p.px = NaN;
   }
@@ -477,7 +472,6 @@ export class AnatomyRenderer {
   }
 
   private drawReadouts(ctx: CanvasRenderingContext2D, formants: number[], info: string[], slots: Slot[]): void {
-    // the slots sit in the empty space under the chin and in front of the neck
-    drawReadouts(ctx, { w: this.w, h: this.h, compact: this.compact, slotX: this.X({ x: 3.35, y: 0 }), slotY: this.Y({ x: 0, y: 2.05 }) }, formants, info, slots);
+    drawReadouts(ctx, this.w, this.h, this.compactReadouts, formants, info, slots);
   }
 }

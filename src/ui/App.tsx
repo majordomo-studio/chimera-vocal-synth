@@ -154,7 +154,7 @@ function LeftScreen() {
   const Face = threeD ? AnatomyView3D : AnatomyView;
   return (
     <Screen
-      className="left"
+      className={bestiary ? "left" : "left human-tract"}
       focus
       label={bestiary ? "Live creature airway" : "Live vocal tract"}
       tools={bestiary ? <ViewToggles /> : undefined}

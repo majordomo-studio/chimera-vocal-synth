@@ -3,9 +3,9 @@
  * (big numerals in each control's colour). Shared by the 2D and 3D anatomy views.
  */
 import { TEXT, V } from "../colors.ts";
-import { dot, ipaGlyph, label, LABEL_MIN } from "./vector.ts";
+import { dot, ipaGlyph, label, labelWidth, LABEL_MIN } from "./vector.ts";
 
-/** an OP-1 style readout in the space under the chin */
+/** an OP-1 style articulator readout */
 export interface Slot {
   label: string;
   value: string;
@@ -15,73 +15,52 @@ export interface Slot {
   ipa?: boolean;
 }
 
-export interface ReadoutLayout {
-  /** canvas size in CSS px */
-  w: number;
-  h: number;
-  /** a narrow screen (a phone): readouts in a row above the head, slots in a row below it */
-  compact: boolean;
-  /** top-left of the 2×2 slot grid (wide layout); the grid fills from there to the bottom right */
-  slotX: number;
-  slotY: number;
+/** Choose typography from the column width, independent of the display height. */
+export function compactTractReadouts(canvas: HTMLElement): boolean {
+  return (canvas.closest(".human-tract")?.clientWidth ?? canvas.clientWidth) < 560;
 }
 
-export function drawReadouts(ctx: CanvasRenderingContext2D, layout: ReadoutLayout, formants: number[], info: string[], slots: Slot[]): void {
-  if (layout.compact) return drawReadoutsCompact(ctx, layout, formants, info, slots);
-  const { w, h } = layout;
-  const fx = w - 18;
-  let y = 26;
-  if (formants.length >= 3) {
-    ["F1", "F2", "F3"].forEach((lab, i) => {
-      label(ctx, lab, fx - 78, y + i * 22, { size: 12, color: V.amber, ls: 0.12 });
-      label(ctx, String(Math.round(formants[i])), fx, y + i * 22, { size: 15, color: V.amber, align: "right", ls: 0.08 });
-    });
-    label(ctx, "HZ", fx, y + 64, { size: LABEL_MIN, color: V.amber, align: "right" });
-    y += 110;
-  }
-  for (const s of info) {
-    label(ctx, s, fx, y, { size: LABEL_MIN, color: TEXT.secondary, align: "right", ls: 0.14 });
-    y += 16;
-  }
-  if (!slots.length) return;
-  const gx0 = layout.slotX, gy0 = layout.slotY;
-  const cellW = Math.max(60, (w - 14 - gx0) / 2);
-  const cellH = Math.max(56, Math.min(112, (h - 8 - gy0) / 2));
-  const big = Math.max(22, Math.min(44, cellH * 0.4, cellW * 0.32));
-  slots.slice(0, 4).forEach((s, i) => {
-    const cx = gx0 + (i % 2) * cellW, cy = gy0 + Math.floor(i / 2) * cellH;
-    dot(ctx, cx + 6, cy + 4, 4, s.color);
-    label(ctx, s.label.toUpperCase(), cx + 16, cy + 8, { size: 11, color: s.color, ls: 0.2 });
-    const by = cy + 18 + big * 1.1;
-    if (s.ipa) ipaGlyph(ctx, cx + big * 0.6, by, s.value, big * 1.45, s.color);
-    else label(ctx, s.value.toUpperCase(), cx, by, { size: s.value.length > 3 ? big * 0.82 : big, color: s.color, weight: "m", ls: 0.04 });
-    if (s.unit) label(ctx, s.unit.toUpperCase(), s.ipa ? cx + big * 1.5 : cx + (s.value.length > 3 ? 0 : big * 1.64), s.ipa || s.value.length <= 3 ? by : by + 18, { size: 11, color: s.color, ls: 0.16 });
+/** Width of the drawing area, excluding the readouts at the right. */
+export function tractDrawingWidth(width: number, compact: boolean): number {
+  return width - Math.min(width * 0.55, compact ? 182 : 222);
+}
+
+export function drawReadouts(ctx: CanvasRenderingContext2D, w: number, h: number, compact: boolean, formants: number[], info: string[], slots: Slot[]): void {
+  const inset = compact ? 8 : 12;
+  const left = tractDrawingWidth(w, compact) + inset;
+  const right = w - inset;
+  const big = compact ? 19 : 30;
+  let y = 19;
+  formants.slice(0, 3).forEach((formant, index) => {
+    const value = `${Math.round(formant)} HZ`;
+    const options = { size: compact ? 13 : 15, color: V.amber, align: "right" as const };
+    label(ctx, value, right, y, options);
+    label(ctx, `F${index + 1}`, right - labelWidth(ctx, value, options) - 8, y,
+          { size: LABEL_MIN, color: TEXT.secondary, align: "right" });
+    y += 14;
   });
-}
 
-/** narrow screens: formants and info in two rows on top, the four slots in a row at the bottom */
-function drawReadoutsCompact(ctx: CanvasRenderingContext2D, layout: ReadoutLayout, formants: number[], info: string[], slots: Slot[]): void {
-  const { w, h } = layout;
-  if (formants.length >= 3) {
-    const cw = (w - 24) / 3;
-    ["F1", "F2", "F3"].forEach((lab, i) => {
-      label(ctx, lab, 12 + i * cw, 18, { size: LABEL_MIN, color: V.amber, ls: 0.12 });
-      label(ctx, String(Math.round(formants[i])), 12 + i * cw + 26, 18, { size: 13, color: V.amber, ls: 0.06 });
-    });
-  }
-  label(ctx, info.slice(0, 2).join("   "), 12, 36, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.12 });
-  if (info.length > 2) label(ctx, info.slice(2).join("   "), 12, 50, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.12 });
-  const four = slots.slice(0, 4);
-  if (!four.length) return;
-  const cw = (w - 24) / four.length, y0 = h - 82;
-  const big = Math.max(16, Math.min(30, cw * 0.28));
-  four.forEach((s, i) => {
-    const cx = 12 + i * cw;
-    dot(ctx, cx + 4, y0, 3, s.color);
-    label(ctx, s.label.toUpperCase(), cx + 12, y0 + 3, { size: LABEL_MIN, color: s.color, ls: 0.14 });
-    const by = y0 + 18 + big;
-    if (s.ipa) ipaGlyph(ctx, cx + big * 0.5, by, s.value, big * 1.4, s.color);
-    else label(ctx, s.value.toUpperCase(), cx, by, { size: s.value.length > 3 ? big * 0.62 : big, color: s.color, weight: "m", ls: 0.02 });
-    if (s.unit) label(ctx, s.unit.toUpperCase(), cx, by + 16, { size: LABEL_MIN, color: s.color, ls: 0.14 });
+  if (formants.length && info.length) y += 6;
+  const compactInfo = (compact || h < 255) && right - left >= 145;
+  info.forEach((line, index) => {
+    const columnRight = compactInfo && index % 2 === 0 ? (left + right) / 2 - 4 : right;
+    const row = compactInfo ? Math.floor(index / 2) : index;
+    label(ctx, line, columnRight, y + row * 13, { size: LABEL_MIN, color: TEXT.secondary, align: "right" });
+  });
+
+  const cellWidth = (right - left + 8) / 2;
+  const cellHeight = compact ? 40 : 56;
+  slots.slice(0, 4).forEach((slot, index) => {
+    const x = left + index % 2 * cellWidth;
+    const rowY = h - inset - (2 - Math.floor(index / 2)) * cellHeight;
+    dot(ctx, x + 3, rowY + 4, 3, slot.color);
+    label(ctx, slot.label.toUpperCase(), x + 10, rowY + 8, { size: LABEL_MIN, color: slot.color });
+    const baseline = rowY + 16 + big;
+    const value = slot.value.toUpperCase();
+    const options = { size: slot.value.length > 4 ? big * 0.76 : big, color: slot.color, weight: "m" as const };
+    if (slot.ipa) ipaGlyph(ctx, x + big * 0.47, baseline, slot.value, big * 1.4, slot.color);
+    else label(ctx, value, x, baseline, options);
+    if (slot.unit) label(ctx, slot.unit.toUpperCase(), x + labelWidth(ctx, value, options) + 3, baseline,
+                         { size: LABEL_MIN, color: slot.color });
   });
 }

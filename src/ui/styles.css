@@ -3153,3 +3153,35 @@ html.in-browser .resize-grip {
   .voice-controls-marks i { width: 12px; }
   .voice-controls .enc-row { row-gap: 12px; }
 }
+
+/* Keep the tract half-height while reserving room for its full-size readings. */
+.left.human-tract {
+  --tract-height: clamp(210px, calc(50dvh - 95px), 370px);
+  --tract-readout-space: 240px;
+  align-self: start;
+}
+
+.left.human-tract .screen-body {
+  flex: none;
+  width: min(100%, max(50%, calc(var(--tract-height) * 0.7 + var(--tract-readout-space))));
+  min-height: 0;
+  height: var(--tract-height);
+  margin-inline: auto;
+  outline: 1px solid var(--frame);
+}
+
+.human-tract .beat-overlay {
+  right: auto;
+  left: 10px;
+}
+
+@media (max-width: 1100px) {
+  .left.human-tract { --tract-height: clamp(190px, 39vh, 380px); }
+}
+
+@media (max-width: 640px) {
+  .left.human-tract {
+    --tract-height: 59vw;
+    --tract-readout-space: 194px;
+  }
+}
