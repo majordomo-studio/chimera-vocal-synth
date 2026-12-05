@@ -157,6 +157,12 @@ function Lines() {
   );
 }
 
+export function SpeakingRate() {
+  const rate = useSpeech((s) => s.rate);
+  const edit = useSpeech((s) => s.edit);
+  return <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={(v) => edit({ rate: v })} format={(v) => `${v.toFixed(2)}×`} />;
+}
+
 export function SpeakRight() {
   const body = useStore((s) => s.body);
   const f0 = useStore((s) => s.source.f0);
@@ -168,7 +174,6 @@ export function SpeakRight() {
   const { text, ipa, rate, edit } = useSpeech();
   const setText = (v: string) => edit({ text: v });
   const setIpa = (v: boolean) => edit({ ipa: v });
-  const setRate = (v: number) => edit({ rate: v });
   const [busy, setBusy] = useState(false);
   const [trans, setTrans] = useState(currentPlan()?.transcription ?? "");
   const [vowel, setVowel] = useState("ɑ");
@@ -225,9 +230,6 @@ export function SpeakRight() {
           onChange={(ex) => edit({ text: ex, ipa: false })}
         />
         )}
-        <div className="act-slider">
-          <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={setRate} format={(v) => `${v.toFixed(2)}×`} />
-        </div>
         {/* the plugin reads Latin script as English (other scripts by their own front ends) */}
         {!inPlugin && <LangPick value={lang} onChange={pickLang} off={ipa} />}
         <Chip on={ipa} onClick={() => setIpa(!ipa)}>

@@ -49,6 +49,7 @@ export function Encoder(props: EncoderSpec & { slot: number }) {
       </label>
       <div
         className="enc-dial"
+        style={{ "--knob-angle": `${-135 + pos * 270}deg` } as React.CSSProperties}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           (e.currentTarget as Element).setPointerCapture(e.pointerId);

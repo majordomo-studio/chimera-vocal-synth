@@ -37,7 +37,9 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   }
   await page.screenshot({ path: `${outDir}/${tag}-1-running.png` });
   // drag the tongue body handle via the canvas: find it by probing (center-ish of viewport)
-  const box = await page.locator(".anatomy canvas").boundingBox();
+  const anatomy = page.locator(".anatomy canvas");
+  await anatomy.scrollIntoViewIfNeeded();
+  const box = await anatomy.boundingBox();
   if (box) {
     // move over likely tongue area and drag up/forward
     const sx = box.x + box.width * 0.47, sy = box.y + box.height * 0.42;
@@ -47,7 +49,9 @@ async function run(viewport: { width: number; height: number }, tag: string) {
     await page.mouse.up();
   }
   // vowel map drag
-  const vm = await page.locator(".vowel-map").boundingBox();
+  const vowelMap = page.locator(".vowel-map");
+  await vowelMap.scrollIntoViewIfNeeded();
+  const vm = await vowelMap.boundingBox();
   if (vm) {
     await page.mouse.move(vm.x + vm.width * 0.2, vm.y + vm.height * 0.2);
     await page.mouse.down();
@@ -351,10 +355,10 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   let turned = 0;
   for (const mode of ["Sing", "Beatbox"]) {
     await page.getByRole("radio", { name: mode }).click();
-    const tabs = page.locator(".right .enc-tab");
+    const tabs = page.locator(".voice-workspace .enc-tab");
     for (let t = 0; t < Math.max(1, await tabs.count()); t++) {
       if (await tabs.count()) await tabs.nth(t).click();
-      const inputs = page.locator(".right .enc-input");
+      const inputs = page.locator(".voice-workspace .enc-input");
       for (let i = 0; i < (await inputs.count()); i++) {
         const input = inputs.nth(i);
         const was = await input.inputValue();
@@ -687,7 +691,9 @@ for (const slowAt of ["48000", "any", "48000-gesture"]) {
  * a drag before the audio existed moved only the drawing, up through the skull, in silence.
  */
 async function grabTongueFirst(page: Page, tag: string) {
-  const box = (await page.locator(".anatomy canvas").boundingBox())!;
+  const canvas = page.locator(".anatomy canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
   const anatomy = page.locator(".anatomy");
   // the tongue handle, found by hovering a grid finer than its 22 px hit radius
   const findTongue = async () => {

@@ -97,7 +97,7 @@ function LyricsLang() {
   return <LangPick value={lang} onChange={setLang} />;
 }
 
-function SongControls() {
+export function SongControls() {
   const source = useStore((s) => s.source);
   const setSource = useStore((s) => s.setSource);
   const epilarynx = useStore((s) => s.artic.epilarynx);
@@ -276,9 +276,6 @@ export function SingRight() {
       </Screen>
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
         <SpectrumView ring={ring} />
-      </Screen>
-      <Screen className="s-voice" title="Voice">
-        <SongControls />
       </Screen>
       <PerformanceKeys />
     </div>

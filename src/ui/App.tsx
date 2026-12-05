@@ -8,15 +8,16 @@ import { Stroboscope } from "./components/Stroboscope.tsx";
 import { SpectrumView } from "./components/SpectrumView.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
+import { PerformanceControlPanel } from "./components/PerformanceControlPanel.tsx";
 import { PerformanceKeys } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
 import { Segmented, Toggle } from "./components/Controls.tsx";
 import { Chip, Screen } from "./components/Screen.tsx";
-import { SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
+import { SpeakingRate, SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
 import { BestiaryRight } from "./components/BestiaryPanel.tsx";
 import { CreatureView } from "./components/CreatureView.tsx";
-import { BeatboxRight, BeatOverlay, beatInfo, beatSlots } from "./components/BeatboxPanel.tsx";
-import { SingRight, singInfo, singWords } from "./components/SingPanel.tsx";
+import { BeatboxRight, BeatboxTempoControls, BeatOverlay, beatInfo, beatSlots } from "./components/BeatboxPanel.tsx";
+import { SingRight, SongControls, singInfo, singWords } from "./components/SingPanel.tsx";
 import type { Mode } from "./store.ts";
 import type { BodyName } from "../worklet/protocol.ts";
 import { BodyPad } from "./components/BodyPad.tsx";
@@ -193,9 +194,6 @@ function PlayRight() {
       <Screen className="s-vowels" title="Vowels" sub="F1 / F2">
         <VowelMap />
       </Screen>
-      <Screen className="s-voice" title="Voice">
-        <VoiceControls />
-      </Screen>
       <PerformanceKeys />
     </div>
   );
@@ -217,9 +215,16 @@ function Wall() {
   return (
     <div className={`app text-colors mode-${mode}${inPlugin ? " in-plugin" : ""}`}>
       <TopBar />
-      <main className={`wall wall-${mode}`}>
-        <LeftScreen />
-        {mode === "play" ? <PlayRight /> : mode === "speak" ? <SpeakRight /> : mode === "sing" ? <SingRight /> : mode === "beatbox" ? <BeatboxRight /> : <BestiaryRight />}
+      <main className="voice-workspace">
+        {mode !== "bestiary" && (
+          <PerformanceControlPanel mode={mode}>
+            {mode === "play" ? <VoiceControls /> : mode === "speak" ? <SpeakingRate /> : mode === "sing" ? <SongControls /> : <BeatboxTempoControls />}
+          </PerformanceControlPanel>
+        )}
+        <div className={`wall wall-${mode}`}>
+          <LeftScreen />
+          {mode === "play" ? <PlayRight /> : mode === "speak" ? <SpeakRight /> : mode === "sing" ? <SingRight /> : mode === "beatbox" ? <BeatboxRight /> : <BestiaryRight />}
+        </div>
       </main>
       {inPlugin && <ResizeGrip />}
     </div>

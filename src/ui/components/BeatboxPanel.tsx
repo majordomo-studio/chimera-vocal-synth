@@ -168,7 +168,7 @@ function BeatActions() {
   );
 }
 
-function Transport() {
+export function BeatboxTempoControls() {
   const beat = useStore((s) => s.beat);
   const setTempo = useStore((s) => s.setBeatTempo);
   return (
@@ -233,9 +233,6 @@ export function BeatboxRight() {
       </Screen>
       <Screen className="s-pads" title="Pads">
         <Pads />
-      </Screen>
-      <Screen className="s-transport" title="Tempo">
-        <Transport />
       </Screen>
       <PerformanceKeys />
     </div>

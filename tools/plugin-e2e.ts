@@ -108,6 +108,7 @@ try {
   // ---- the page's keys
   await page.screenshot({ path: `${outDir}/sing.png` });
   const key = page.locator(".key.white").nth(9);
+  await key.scrollIntoViewIfNeeded();
   const box = (await key.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height - 8);
   await page.mouse.down();
@@ -334,11 +335,11 @@ try {
     const s = (await state()).settings;
     return s.mode === "beatbox" && s.artic.jaw === 0.4;
   });
-  // Beatbox's main button, and the pattern and tempo it shows (main's action bar and Tempo screen)
+  // Beatbox's main button, and the pattern and tempo it shows (the action bar and the top controls)
   const playButton = page.locator(".right-beatbox .act-primary");
   const pattern = () => page.getByRole("combobox", { name: "Pattern" }).evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent ?? "");
-  // what shows (innerText: not the encoder readout's hidden sizing copies, and in the CSS's capitals)
-  const tempoShown = () => page.locator(".s-transport").innerText();
+  // what shows (innerText: not the encoder readout's hidden sizing copies, and styled as on screen)
+  const tempoShown = () => page.locator(".voice-controls-beatbox").innerText();
   const beatChip = (name: string) => page.locator(".right-beatbox .action-bar .chip", { hasText: name });
   const playhead = () => page.locator(".seq-row").first().locator(".cell.now").count();
   check("nothing runs yet", (await playhead()) === 0 && (await playButton.textContent()) === "Play beat");
@@ -441,6 +442,7 @@ try {
 
   // ---- the window closes with a key held and a gesture open
   const key2 = page.locator(".key.white").nth(5);
+  await key2.scrollIntoViewIfNeeded();
   const b2 = (await key2.boundingBox())!;
   await page.mouse.move(b2.x + b2.width / 2, b2.y + b2.height - 8);
   await page.mouse.down();

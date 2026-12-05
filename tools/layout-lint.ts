@@ -404,7 +404,7 @@ async function main() {
     // every encoder page of the screens on the right (each page has its own labels)
     const pages = async (state: string) => {
       await steady(state);
-      const tabs = page.locator(".right .enc-tab");
+      const tabs = page.locator(".voice-workspace .enc-tab");
       for (let i = 1; i < (await tabs.count()); i++) {
         await tabs.nth(i).click();
         const name = `${state}, controls page ${(await tabs.nth(i).textContent())?.trim()}`;

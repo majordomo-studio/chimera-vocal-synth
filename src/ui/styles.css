@@ -1256,7 +1256,7 @@ button.primary.large {
 .right-play {
   grid-template-columns: minmax(0, 284fr) minmax(0, 58fr) minmax(0, 342fr);
   grid-template-rows: auto minmax(min-content, 200fr) minmax(min-content, 200fr) auto minmax(min-content, 172fr);
-  grid-template-areas: "act act act" "tube tube folds" "spec spec spec" "vowels voice voice" "keys keys keys";
+  grid-template-areas: "act act act" "tube tube folds" "spec spec spec" "vowels vowels vowels" "keys keys keys";
 }
 
 .s-tube { grid-area: tube; }
@@ -1937,7 +1937,7 @@ input[type="range"]::-moz-range-thumb {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: auto;
-    grid-template-areas: "act act" "tube folds" "spec spec" "vowels vowels" "voice voice" "keys keys";
+    grid-template-areas: "act act" "tube folds" "spec spec" "vowels vowels" "keys keys";
   }
   .right-play .screen-body {
     min-height: 190px;
@@ -1961,7 +1961,7 @@ input[type="range"]::-moz-range-thumb {
   }
   .right-play {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "keys" "vowels" "voice" "tube" "folds" "spec";
+    grid-template-areas: "act" "keys" "vowels" "tube" "folds" "spec";
   }
   .left .screen-body {
     min-height: 118vw;
@@ -2196,7 +2196,7 @@ input[type="range"]::-moz-range-thumb {
 .right-sing {
   grid-template-columns: minmax(0, 342fr) minmax(0, 342fr);
   grid-template-rows: auto auto minmax(min-content, 200fr) auto minmax(min-content, 172fr);
-  grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec voice" "keys keys";
+  grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec" "keys keys";
 }
 
 .s-roll { grid-area: roll; }
@@ -2302,7 +2302,7 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 1100px) {
   .right-sing {
     grid-template-rows: none;
-    grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec voice" "keys keys";
+    grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec" "keys keys";
   }
   .right-sing .screen-body {
     min-height: 190px;
@@ -2318,7 +2318,7 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 640px) {
   .right-sing {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "lyrics" "keys" "voice" "roll" "spec";
+    grid-template-areas: "act" "lyrics" "keys" "roll" "spec";
   }
   /* 16 px: iOS zooms the page into any smaller field it focuses */
   .lyrics textarea {
@@ -2333,14 +2333,13 @@ input[type="range"]::-moz-range-thumb {
    pads' whole height, and every fr row inflated to a 1148 px page). */
 .right-beatbox {
   grid-template-columns: minmax(0, 392fr) minmax(0, 292fr);
-  grid-template-rows: auto minmax(min-content, 1fr) auto auto auto;
-  grid-template-areas: "act act" "seq seq" "pads wf" "pads transport" "keys keys";
+  grid-template-rows: auto minmax(min-content, 1fr) auto auto;
+  grid-template-areas: "act act" "seq seq" "pads wf" "keys keys";
 }
 
 .s-seq { grid-area: seq; }
 .s-wf { grid-area: wf; }
 .s-pads { grid-area: pads; }
-.s-transport { grid-area: transport; }
 
 /* the sequencer as a glowing grid, hits marked with an X (the film's tic-tac-toe board) */
 /* ten rows of a readable height: the grid is laid over the body, so it sets no height itself */
@@ -2506,15 +2505,6 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text-dim);
 }
 
-/* transport */
-.s-transport .enc-dial {
-  width: min(60px, 100%);
-}
-
-.s-transport .enc-value {
-  font-size: 22px;
-}
-
 /* the beat as text, in the sequencer's header: as wide as the header has room for, up to a
    point, and on a line of its own when the title leaves too little */
 .s-seq .screen-tools {
@@ -2594,7 +2584,7 @@ input[type="range"]::-moz-range-thumb {
   .right-beatbox {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: none;
-    grid-template-areas: "act act" "seq seq" "wf wf" "pads transport" "keys keys";
+    grid-template-areas: "act act" "seq seq" "wf wf" "pads pads" "keys keys";
   }
   .right-beatbox .screen-body {
     min-height: 200px;
@@ -2602,8 +2592,7 @@ input[type="range"]::-moz-range-thumb {
   .s-seq .screen-body {
     min-height: 240px;
   }
-  .s-pads .screen-body,
-.s-transport .screen-body {
+  .s-pads .screen-body {
     min-height: 300px;
   }
   .s-keys-compact .screen-body {
@@ -2614,11 +2603,7 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 640px) {
   .right-beatbox {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "seq" "pads" "transport" "keys" "wf";
-  }
-  /* alone on its row, as tall as its two dials (beside the pads it matches their height) */
-  .s-transport .screen-body {
-    min-height: 0;
+    grid-template-areas: "act" "seq" "pads" "keys" "wf";
   }
   .beat-overlay {
     top: 10px;
@@ -2925,7 +2910,7 @@ html.in-browser .resize-grip {
   grid-template-columns: minmax(0, 1fr) 272px;
   /* no fr on the sequencer: fr tracks keep their ratio, so its minimum would inflate the waterfall */
   grid-template-rows: auto minmax(min-content, 22%) minmax(min-content, 1fr) auto auto;
-  grid-template-areas: "act act" "seq seq" "wf transport" "pads pads" "keys keys";
+  grid-template-areas: "act act" "seq seq" "wf wf" "pads pads" "keys keys";
 }
 .in-plugin .s-pads .pads {
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -2953,4 +2938,209 @@ html.in-browser .resize-grip {
 .in-plugin .ipa-chart button.ipa,
 .in-plugin .ipa-chart .ipa-empty {
   height: 18px;
+}
+
+/* Player's molded control panel. The artwork is inside this panel so the other screens
+   and the existing range-input behavior can evolve with upstream independently. */
+.voice-workspace {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.voice-controls {
+  --grille-size: 152px;
+  --knob-size: 92.8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--grille-size);
+  align-items: start;
+  min-width: 0;
+  background: #f4f3f0;
+  color: #262b2b;
+  font: 500 13px system-ui, sans-serif;
+  letter-spacing: normal;
+  border: 1px solid #ddd9d3;
+}
+
+.voice-controls-face {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: max(var(--grille-size), 128px);
+  padding: 26px 44px;
+}
+
+.voice-controls-marks {
+  position: absolute;
+  inset: 17px;
+  display: grid;
+  grid-template-columns: repeat(2, auto);
+  align-content: space-between;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.voice-controls-marks i {
+  width: 29px;
+  aspect-ratio: 1;
+  border: 2px solid #0000000c;
+  border-radius: 50%;
+  background: #ffffff1f;
+  box-shadow: -1px -1px 1px #ffffff8c, 1px 2px 2px #00000012;
+}
+
+.voice-controls-grille {
+  position: relative;
+  aspect-ratio: 1;
+  background: radial-gradient(circle, #0002, transparent 80%), linear-gradient(135deg, #b8b8b8, #7a7a7a);
+  box-shadow: inset 0 0 0 1px #0005;
+}
+
+.voice-controls-grille::before {
+  content: "";
+  position: absolute;
+  inset: 3.5%;
+  background-image: radial-gradient(circle closest-side, #373737 60%, #282828 66%, #242424 70%, #ffffff4d 75%, transparent 79%);
+  background-size: calc(100% / 14) calc(100% / 14);
+}
+
+.voice-controls-inputs {
+  position: relative;
+  max-width: 510px;
+  min-width: 0;
+}
+
+.voice-controls-beatbox .voice-controls-inputs { max-width: 262px; }
+
+.voice-controls-inputs h2 {
+  margin: 0 0 12px;
+  color: #262b2b;
+  font: 600 11px ui-monospace, monospace;
+}
+
+.voice-controls .enc-pages {
+  padding: 0;
+  gap: 10px;
+}
+
+.voice-controls .enc-tab {
+  border: 0;
+  border-radius: 6px;
+  background: #262b2b12;
+  color: #262b2b;
+  text-shadow: none;
+  font-family: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.voice-controls .enc-tab.on {
+  background: #262b2b;
+  color: white;
+}
+
+.voice-controls .enc-tab.on::before { display: none; }
+
+.voice-controls .enc-dial {
+  width: min(var(--knob-size), 100%);
+  border-radius: 50%;
+  background: radial-gradient(circle at top left, #8a8a8a, #4c4c4c 72%);
+  box-shadow: inset 0 0 0 1.5px #ffffff4d, 0 5px 7px #0007;
+}
+
+.voice-controls .enc-dial svg { visibility: hidden; }
+
+.voice-controls .enc-dial::before,
+.voice-controls .enc-dial::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+
+.voice-controls .enc-dial::before {
+  inset: 25.5%;
+  border-radius: 50%;
+  background: radial-gradient(circle at top left, #666, #454545 75%);
+  box-shadow: inset 0 0 0 1px #ffffff47, 0 3px 4px #0006;
+}
+
+.voice-controls .enc-dial::after {
+  inset: 10%;
+  background: linear-gradient(#ffffff7a, #ffffff7a) center top / 2px 12.5% no-repeat;
+  border-radius: 50%;
+  transform: rotate(var(--knob-angle));
+}
+
+.voice-controls .enc-dial:has(.enc-input:focus-visible) {
+  outline: 2px solid #262b2b;
+}
+
+.voice-controls .enc-dial:focus-within::after {
+  background-image: linear-gradient(white, white);
+}
+
+.voice-controls .enc-label,
+.voice-controls .enc-value,
+.voice-controls .enc-unit,
+.voice-controls .slider label,
+.voice-controls .slider output {
+  color: #262b2b;
+  text-shadow: none;
+}
+
+.voice-controls .enc-label {
+  font: 500 11px ui-monospace, monospace;
+  letter-spacing: 0.05em;
+}
+
+.voice-controls .enc-readout {
+  display: grid;
+  width: 100%;
+  justify-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-controls .enc-value { font-size: 16px; font-weight: 600; }
+.voice-controls .enc-unit { text-transform: none; letter-spacing: normal; }
+.voice-controls .slider { max-width: 300px; }
+.voice-controls .slider input { accent-color: #262b2b; }
+
+@media (min-width: 1128px) {
+  .voice-controls { --grille-size: 294px; }
+}
+
+@media (min-width: 1101px) {
+  .app:has(.voice-controls) {
+    height: 100dvh;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .voice-workspace {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+}
+
+.in-plugin:has(.voice-controls) {
+  height: 100vh;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.in-plugin .voice-workspace {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+@media (max-width: 640px) {
+  .voice-controls {
+    --grille-size: 78px;
+    --knob-size: 74px;
+  }
+
+  .voice-controls-face { padding: 20px 12px; }
+  .voice-controls-marks { inset: 5px; }
+  .voice-controls-marks i { width: 12px; }
+  .voice-controls .enc-row { row-gap: 12px; }
 }
