@@ -10,8 +10,7 @@ import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { ScoreView, planNow } from "./ScoreView.tsx";
-import { TubeView } from "./TubeView.tsx";
-import { Stroboscope } from "./Stroboscope.tsx";
+import { VocalScopes } from "./VocalScopes.tsx";
 import type { InfoFn, SlotsFn } from "./AnatomyView.tsx";
 import { V } from "../colors.ts";
 import { engine } from "../../audio/AudioEngine.ts";
@@ -289,12 +288,7 @@ export function SpeakRight() {
       >
         <ConsonantChart onPad={(c) => void pad(c)} />
       </Screen>
-      <Screen watch className="s-tube" title="Tube" sub="Glottis to lips">
-        <TubeView />
-      </Screen>
-      <Screen watch className="s-folds" title="Vocal folds" sub="Slowed 100×">
-        <Stroboscope />
-      </Screen>
+      <VocalScopes />
     </div>
   );
 }

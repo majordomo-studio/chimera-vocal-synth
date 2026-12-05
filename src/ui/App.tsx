@@ -3,8 +3,7 @@ import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import { AnatomyView } from "./components/AnatomyView.tsx";
-import { TubeView } from "./components/TubeView.tsx";
-import { Stroboscope } from "./components/Stroboscope.tsx";
+import { VocalScopes } from "./components/VocalScopes.tsx";
 import { SpectrumView } from "./components/SpectrumView.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
@@ -193,12 +192,7 @@ function PlayRight() {
   return (
     <div className="right right-play">
       <PlayActions />
-      <Screen watch className="s-tube" title="Tube" sub="Glottis to lips">
-        <TubeView />
-      </Screen>
-      <Screen watch className="s-folds" title="Vocal folds" sub="Slowed 100×">
-        <Stroboscope />
-      </Screen>
+      <VocalScopes />
       <Screen watch className="s-spec" title="Spectrum">
         <SpectrumView />
       </Screen>

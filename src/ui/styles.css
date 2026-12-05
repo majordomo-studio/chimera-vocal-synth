@@ -1254,13 +1254,29 @@ button.primary.large {
 }
 
 .right-play {
-  grid-template-columns: minmax(0, 284fr) minmax(0, 58fr) minmax(0, 342fr);
-  grid-template-rows: auto minmax(min-content, 200fr) minmax(min-content, 200fr) auto minmax(min-content, 172fr);
-  grid-template-areas: "act act act" "tube tube folds" "spec spec spec" "vowels vowels vowels" "keys keys keys";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(min-content, 200fr) auto minmax(min-content, 172fr);
+  grid-template-areas: "act" "scopes" "spec" "vowels" "keys";
 }
 
-.s-tube { grid-area: tube; }
-.s-folds { grid-area: folds; }
+.vocal-scopes {
+  grid-area: scopes;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 12px;
+  min-width: 0;
+  background: #e7e5e2;
+}
+
+.vocal-scopes .screen { border: 0; }
+
+.right .vocal-scopes .screen-body {
+  height: 118px;
+  min-height: 0;
+  flex: none;
+}
+
 .s-spec { grid-area: spec; }
 
 .right-play :is(.s-tube, .s-folds, .s-spec) > .screen-head {
@@ -1955,10 +1971,8 @@ input[type="range"]::-moz-range-thumb {
     min-height: min(78vh, 760px);
   }
   .right-play {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: none;
     grid-auto-rows: auto;
-    grid-template-areas: "act act" "tube folds" "spec spec" "vowels vowels" "keys keys";
   }
   .right-play .screen-body {
     min-height: 190px;
@@ -1981,9 +1995,9 @@ input[type="range"]::-moz-range-thumb {
     padding: 6px 8px 12px;
   }
   .right-play {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "keys" "vowels" "tube" "folds" "spec";
+    grid-template-areas: "act" "keys" "vowels" "scopes" "spec";
   }
+  .vocal-scopes { grid-template-columns: minmax(0, 1fr); }
   .left .screen-body {
     min-height: 118vw;
   }
@@ -1995,9 +2009,9 @@ input[type="range"]::-moz-range-thumb {
 
 /* ---------- Speak */
 .right-speak {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(min-content, 236fr) auto minmax(min-content, 190fr);
-  grid-template-areas: "act act" "say say" "score score" "chart chart" "tube folds";
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(min-content, 236fr) auto auto;
+  grid-template-areas: "act" "say" "score" "chart" "scopes";
 }
 
 .s-say { grid-area: say; }
@@ -2012,12 +2026,6 @@ input[type="range"]::-moz-range-thumb {
   width: 9.5em;
 }
 
-/* the tube and folds' floor sets how tall the score is in a short window (rows of canvases share
-   by fr from their floors): lower, so the speak button above them fits a 1280 x 800 window */
-.right-speak .s-tube .screen-body,
-.right-speak .s-folds .screen-body {
-  min-height: 96px;
-}
 .s-score { grid-area: score; }
 .s-chart { grid-area: chart; }
 
@@ -2187,7 +2195,6 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 1100px) {
   .right-speak {
     grid-template-rows: none;
-    grid-template-areas: "act act" "say say" "score score" "chart chart" "tube folds";
   }
   .right-speak .screen-body {
     min-height: 200px;
@@ -2196,8 +2203,7 @@ input[type="range"]::-moz-range-thumb {
 
 @media (max-width: 640px) {
   .right-speak {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "say" "chart" "score" "tube" "folds";
+    grid-template-areas: "act" "say" "chart" "score" "scopes";
   }
   .say-row {
     flex-wrap: wrap;
