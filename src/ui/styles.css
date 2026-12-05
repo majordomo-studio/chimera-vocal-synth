@@ -867,7 +867,7 @@ input[type="range"]::-moz-range-thumb {
 .key.black {
   position: absolute;
   top: 0;
-  width: 2.2%;
+  transform: translateX(-50%);
   height: 100%;
   background: #15191b;
   border-radius: 0 0 3px 3px;
@@ -1255,8 +1255,8 @@ button.primary.large {
 
 .right-play {
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto minmax(min-content, 200fr) auto minmax(min-content, 172fr);
-  grid-template-areas: "act" "scopes" "spec" "vowels" "keys";
+  grid-template-rows: auto auto minmax(min-content, 200fr) auto;
+  grid-template-areas: "act" "scopes" "spec" "vowels";
 }
 
 .vocal-scopes {
@@ -1837,7 +1837,16 @@ button.primary.large {
   overflow-wrap: anywhere;
 }
 
-.right .performance-keys .screen-body {
+.wall > .performance-keys {
+  grid-area: auto;
+  grid-column: 1 / -1;
+}
+
+.performance-keys .white-row {
+  gap: min(2px, 0.35%);
+}
+
+.performance-keys .screen-body {
   flex: none;
   min-height: 0;
   padding: 8px 12px 12px;
@@ -1994,9 +2003,7 @@ input[type="range"]::-moz-range-thumb {
   .app {
     padding: 6px 8px 12px;
   }
-  .right-play {
-    grid-template-areas: "act" "keys" "vowels" "scopes" "spec";
-  }
+  .wall-play { grid-template-areas: "face" "act" "keys" "vowels" "scopes" "spec"; }
   .vocal-scopes { grid-template-columns: minmax(0, 1fr); }
   .left .screen-body {
     min-height: 118vw;
@@ -2216,14 +2223,11 @@ input[type="range"]::-moz-range-thumb {
 
 /* ---------- Sing */
 /* the words right under the button that sings them; the pitch roll only shows what was sung: a
-   smaller share than it had, so the song's button fits a 1280 x 800 window and the keys keep
-   their room. 200fr to the keys' 172fr, as Play's charts: fr rows keep their ratio down to the
-   keys' minimum, and at 240fr that stretched the roll 41 px past its own, so Sing scrolled on a
-   desktop window that fit Play */
+   smaller share than it had, so the song's button and full-width keyboard remain in reach. */
 .right-sing {
   grid-template-columns: minmax(0, 342fr) minmax(0, 342fr);
-  grid-template-rows: auto auto minmax(min-content, 200fr) auto minmax(min-content, 172fr);
-  grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec" "keys keys";
+  grid-template-rows: auto auto minmax(min-content, 200fr) auto;
+  grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec";
 }
 
 .s-roll { grid-area: roll; }
@@ -2329,7 +2333,7 @@ input[type="range"]::-moz-range-thumb {
 @media (max-width: 1100px) {
   .right-sing {
     grid-template-rows: none;
-    grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec" "keys keys";
+    grid-template-areas: "act act" "lyrics lyrics" "roll roll" "spec spec";
   }
   .right-sing .screen-body {
     min-height: 190px;
@@ -2343,10 +2347,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 640px) {
-  .right-sing {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "lyrics" "keys" "roll" "spec";
-  }
+  .wall-sing { grid-template-areas: "face" "act" "lyrics" "keys" "roll" "spec"; }
   /* 16 px: iOS zooms the page into any smaller field it focuses */
   .lyrics textarea {
     font-size: 16px;
@@ -2360,8 +2361,8 @@ input[type="range"]::-moz-range-thumb {
    pads' whole height, and every fr row inflated to a 1148 px page). */
 .right-beatbox {
   grid-template-columns: minmax(0, 392fr) minmax(0, 292fr);
-  grid-template-rows: auto minmax(min-content, 1fr) auto auto;
-  grid-template-areas: "act act" "seq seq" "pads wf" "keys keys";
+  grid-template-rows: auto minmax(min-content, 1fr) auto;
+  grid-template-areas: "act act" "seq seq" "pads wf";
 }
 
 .s-seq { grid-area: seq; }
@@ -2611,7 +2612,7 @@ input[type="range"]::-moz-range-thumb {
   .right-beatbox {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-rows: none;
-    grid-template-areas: "act act" "seq seq" "wf wf" "pads pads" "keys keys";
+    grid-template-areas: "act act" "seq seq" "wf wf" "pads pads";
   }
   .right-beatbox .screen-body {
     min-height: 200px;
@@ -2628,10 +2629,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 640px) {
-  .right-beatbox {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "act" "seq" "pads" "keys" "wf";
-  }
+  .wall-beatbox { grid-template-areas: "face" "act" "seq" "pads" "keys" "wf"; }
+  :is(.wall-play, .wall-sing, .wall-beatbox) > .left { grid-area: face; }
+  :is(.wall-play, .wall-sing, .wall-beatbox) > .right { display: contents; }
+  .wall > .performance-keys { grid-area: keys; }
   .beat-overlay {
     top: 10px;
   }
@@ -2936,8 +2937,8 @@ html.in-browser .resize-grip {
 .in-plugin .right-beatbox {
   grid-template-columns: minmax(0, 1fr) 272px;
   /* no fr on the sequencer: fr tracks keep their ratio, so its minimum would inflate the waterfall */
-  grid-template-rows: auto minmax(min-content, 22%) minmax(min-content, 1fr) auto auto;
-  grid-template-areas: "act act" "seq seq" "wf wf" "pads pads" "keys keys";
+  grid-template-rows: auto minmax(min-content, 22%) minmax(min-content, 1fr) auto;
+  grid-template-areas: "act act" "seq seq" "wf wf" "pads pads";
 }
 .in-plugin .s-pads .pads {
   grid-template-columns: repeat(5, minmax(0, 1fr));

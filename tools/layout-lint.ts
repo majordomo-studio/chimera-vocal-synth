@@ -229,7 +229,7 @@ function inspect(): Problem[] {
   // on a phone, what you touch comes before what you only watch: no screen under a `watch` one
   // (the phone layout: styles.css, max-width 640px)
   if (window.innerWidth <= 640) {
-    const column = [...document.querySelectorAll(".wall > .right > :is(.screen, .vocal-scopes)")].filter(visible).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    const column = [...document.querySelectorAll(".wall > .right > :is(.screen, .vocal-scopes), .wall > .performance-keys")].filter(visible).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     let watched: Element | undefined;
     for (const s of column) {
       if (s.classList.contains("watch")) watched ??= s;

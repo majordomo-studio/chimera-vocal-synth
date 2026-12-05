@@ -11,6 +11,11 @@ const BASES: Record<string, number> = { male: 48, female: 57, child: 60 };
 /** the lowest key, from the nearest preset body (so the keys stay on whole octaves of C/A) */
 const BASE = (b: BodyMix) => BASES[nearestBody(b)];
 
+function clampOctave(base: number, octave: number, keyCount: number): number {
+  const highestOctave = Math.floor((127 - base - (keyCount - 1)) / 12);
+  return Math.max(-2, Math.min(octave, 2, highestOctave));
+}
+
 const NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const midiNoteName = (note: number) => `${NOTES[((note % 12) + 12) % 12]}${Math.floor(note / 12) - 1}`;
 
@@ -34,12 +39,12 @@ export function PerformanceKeys() {
         </>
       }
     >
-      <Keys />
+      <Keys keyCount={49} />
     </Screen>
   );
 }
 
-export function Keys() {
+export function Keys({ keyCount = 25 }: { keyCount?: number } = {}) {
   const body = useStore((s) => s.body);
   const held = useStore((s) => s.heldNotes);
   const noteOn = useStore((s) => s.noteOn);
@@ -48,7 +53,13 @@ export function Keys() {
   // the key handler reads the ref (it is set up once); the state redraws the keys on Z and X
   const octave = useRef(0);
   const [shownOctave, setShownOctave] = useState(0);
-  const base = BASE(body) + shownOctave * 12;
+  const baseNote = BASE(body);
+  const base = baseNote + clampOctave(baseNote, shownOctave, keyCount) * 12;
+
+  useEffect(() => {
+    octave.current = clampOctave(baseNote, octave.current, keyCount);
+    setShownOctave(octave.current);
+  }, [baseNote, keyCount]);
   /**
    * on-screen key held by a pointer → the note it played, released when that pointer lifts
    * anywhere: Z, X or a body change can redraw the keys under a held finger and drop its button
@@ -66,12 +77,14 @@ export function Keys() {
         if ((target as HTMLInputElement).type !== "range" && (target as HTMLInputElement).type !== "checkbox") return;
       }
       const k = e.key.toLowerCase();
+      const baseNote = BASE(useStore.getState().body);
+      const currentOctave = clampOctave(baseNote, octave.current, keyCount);
       if (k === "z" || k === "x") {
-        octave.current = Math.max(-2, Math.min(2, octave.current + (k === "z" ? -1 : 1)));
+        octave.current = clampOctave(baseNote, currentOctave + (k === "z" ? -1 : 1), keyCount);
         setShownOctave(octave.current);
       }
       if (!(k in KEYMAP) || down.has(k)) return;
-      const midi = BASE(useStore.getState().body) + octave.current * 12 + KEYMAP[k];
+      const midi = baseNote + currentOctave * 12 + KEYMAP[k];
       down.set(k, midi);
       void start();
       noteOn(midi);
@@ -106,9 +119,9 @@ export function Keys() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [noteOn, noteOff, start]);
+  }, [keyCount, noteOn, noteOff, start]);
 
-  const notes = Array.from({ length: 25 }, (_, i) => base + i);
+  const notes = Array.from({ length: keyCount }, (_, i) => base + i);
   const isBlack = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
   const whites = notes.filter((m) => !isBlack(m));
   const press = (m: number) => (e: React.PointerEvent) => {
@@ -130,7 +143,7 @@ export function Keys() {
             const b = m + 1;
             const hasBlack = isBlack(b) && i < whites.length - 1;
             return hasBlack ? (
-              <button key={b} className={`key black${held.includes(b) ? " down" : ""}`} style={{ left: `calc(${((i + 1) / whites.length) * 100}% - 1.1%)` }} onPointerDown={press(b)} aria-label={`Note ${b}`} />
+              <button key={b} className={`key black${held.includes(b) ? " down" : ""}`} style={{ left: `${((i + 1) / whites.length) * 100}%`, width: `${33 / whites.length}%` }} onPointerDown={press(b)} aria-label={`Note ${b}`} />
             ) : null;
           })}
         </div>

@@ -6,7 +6,6 @@ import { engine } from "../../audio/AudioEngine.ts";
 import { canRecord, Clip } from "../../song/record.ts";
 import { mouthWords } from "../mouthWords.ts";
 import { V } from "../colors.ts";
-import { PerformanceKeys } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { Menu } from "./Controls.tsx";
 import { PianoRoll } from "./PianoRoll.tsx";
@@ -261,7 +260,7 @@ function SingActions() {
   );
 }
 
-/** Sing mode's right column: the song button, the pitch roll, the lyrics, the spectrum with the ring, the song voice, the keys. */
+/** Sing mode's right column: the song button, the pitch roll, the lyrics, and the spectrum with the ring. */
 export function SingRight() {
   const ring = useStore((s) => s.artic.epilarynx >= RING - 0.05);
   return (
@@ -277,7 +276,6 @@ export function SingRight() {
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
         <SpectrumView ring={ring} />
       </Screen>
-      <PerformanceKeys />
     </div>
   );
 }

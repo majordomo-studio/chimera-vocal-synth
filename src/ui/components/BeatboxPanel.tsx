@@ -3,7 +3,7 @@ import { useStore } from "../store.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { BEAT_SOUNDS, BEAT_PRESETS, formatBeat, parseBeat, type Airstream } from "../../wasm/engine.ts";
-import { midiNoteName, PerformanceKeys } from "./Keys.tsx";
+import { midiNoteName } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
@@ -234,7 +234,6 @@ export function BeatboxRight() {
       <Screen className="s-pads" title="Pads">
         <Pads />
       </Screen>
-      <PerformanceKeys />
     </div>
   );
 }

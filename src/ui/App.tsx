@@ -199,7 +199,6 @@ function PlayRight() {
       <Screen className="s-vowels" title="Vowels" sub="F1 / F2">
         <VowelMap />
       </Screen>
-      <PerformanceKeys />
     </div>
   );
 }
@@ -229,6 +228,7 @@ function Wall() {
         <div className={`wall wall-${mode}`}>
           <LeftScreen />
           {mode === "play" ? <PlayRight /> : mode === "speak" ? <SpeakRight /> : mode === "sing" ? <SingRight /> : mode === "beatbox" ? <BeatboxRight /> : <BestiaryRight />}
+          {(mode === "play" || mode === "sing" || mode === "beatbox") && <PerformanceKeys key={mode} />}
         </div>
       </main>
       {inPlugin && <ResizeGrip />}
