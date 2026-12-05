@@ -125,7 +125,7 @@ function ViewToggles() {
   );
 }
 
-/** The body, in the head's header: three presets and the triangle between them. */
+/** Three body presets and the triangle for blending between them. */
 function BodyControl() {
   const body = useStore((s) => s.body);
   const setBody = useStore((s) => s.setBody);
@@ -153,7 +153,18 @@ function LeftScreen() {
   const bestiary = mode === "bestiary";
   const Face = threeD ? AnatomyView3D : AnatomyView;
   return (
-    <Screen className="left" focus lead={bestiary ? undefined : <BodyControl />} label={bestiary ? "Live creature airway" : "Live vocal tract"} tools={<ViewToggles />}>
+    <Screen
+      className="left"
+      focus
+      label={bestiary ? "Live creature airway" : "Live vocal tract"}
+      tools={bestiary ? <ViewToggles /> : undefined}
+      footer={bestiary ? undefined : (
+        <div className="tract-controls">
+          <BodyControl />
+          <div className="screen-tools"><ViewToggles /></div>
+        </div>
+      )}
+    >
       <Suspense fallback={null}>
         {bestiary ? <CreatureView /> : mode === "speak" ? <Face slots={speechSlots} info={speechInfo} overlay={speechWords} /> : mode === "sing" ? <Face info={singInfo} overlay={singWords} /> : mode === "beatbox" ? <Face slots={beatSlots} info={beatInfo} showFormants={false} /> : <Face />}
       </Suspense>

@@ -8,8 +8,8 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
  * `watch` marks a screen that only shows (nothing in it to touch): on a phone it goes below every
  * screen you touch (AGENTS.md; the layout lint checks the order).
  */
-export function Screen(props: { title?: string; sub?: string; lead?: ReactNode; focus?: boolean; watch?: boolean; className?: string; tools?: ReactNode; children: ReactNode; label?: string }) {
-  const { title, sub, lead, focus, watch, className, tools, children, label } = props;
+export function Screen(props: { title?: string; sub?: string; lead?: ReactNode; focus?: boolean; watch?: boolean; className?: string; tools?: ReactNode; footer?: ReactNode; children: ReactNode; label?: string }) {
+  const { title, sub, lead, focus, watch, className, tools, footer, children, label } = props;
   return (
     <section className={`screen${focus ? " focus" : ""}${watch ? " watch" : ""}${className ? " " + className : ""}`} aria-label={label ?? title}>
       {(title || lead || sub || tools) && (
@@ -21,6 +21,7 @@ export function Screen(props: { title?: string; sub?: string; lead?: ReactNode; 
         </header>
       )}
       <div className="screen-body">{children}</div>
+      {footer}
     </section>
   );
 }

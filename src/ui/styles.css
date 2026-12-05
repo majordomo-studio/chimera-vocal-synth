@@ -1439,11 +1439,20 @@ button.primary.large {
   white-space: nowrap;
 }
 
-/* the body, in the head's header */
+/* the creature screen keeps its controls above the canvas */
 .left .screen-head {
   align-items: center;
   padding-top: 8px;
 }
+
+.tract-controls {
+  display: grid;
+  gap: 6px;
+  padding: 0 14px 8px;
+}
+
+.tract-controls .body-control { justify-content: center; }
+.tract-controls .screen-tools { margin-left: 0; }
 
 .left .body-control .segmented button {
   padding: 2px 9px;
@@ -1539,7 +1548,7 @@ button.primary.large {
   min-height: 420px;
 }
 
-/* view options as chips in the face screen's header */
+/* view options as chips in the face screen */
 .view-toggles {
   position: static;
   flex-direction: row;
