@@ -1768,10 +1768,58 @@ button.primary.large {
   min-width: 0;
 }
 
-/* only Play's keys screen sizes the keyboard to fill it; legacy strips keep their fixed height */
+/* The legacy keys strip fills its screen; the three performance modes share a key height below. */
 .s-keys .keys {
   height: auto;
   flex: 1;
+}
+
+/* Player's dark Sing card, shared by the three human keyboard modes. Leave room for the
+   sequencer and the host window on short layouts. */
+.performance-keys {
+  --key-height: clamp(66px, calc(100vh - 746px), 154px);
+  align-self: start;
+  background: #040a10;
+}
+
+.performance-keys .screen-head {
+  column-gap: 8px;
+  padding-inline: 12px;
+}
+
+.performance-keys .screen-tools {
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px 8px;
+}
+
+.key-readout {
+  min-width: 0;
+  color: var(--label-quiet);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.right .performance-keys .screen-body {
+  flex: none;
+  min-height: 0;
+  padding: 8px 12px 12px;
+}
+
+.performance-keys .keys-row {
+  flex-direction: row;
+}
+
+.performance-keys .keys {
+  height: var(--key-height);
+}
+
+@media (max-width: 640px) {
+  .performance-keys { --key-height: 74px; }
+
+  .performance-keys .screen-tools {
+    margin-left: 0;
+  }
 }
 
 .key.white {

@@ -2,13 +2,42 @@ import { useEffect, useRef, useState } from "react";
 import { useStore } from "../store.ts";
 import { midiSupported } from "../midi.ts";
 import { nearestBody, type BodyMix } from "../body.ts";
-import { Chip } from "./Screen.tsx";
+import { ensureDictionary, useSing } from "../singing.ts";
+import { Chip, Screen } from "./Screen.tsx";
 
 /** Computer-keyboard layout: two rows like a piano (A W S E D F T G Y H U J K O L P ;). */
 const KEYMAP: Record<string, number> = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12, o: 13, l: 14, p: 15, ";": 16 };
 const BASES: Record<string, number> = { male: 48, female: 57, child: 60 };
 /** the lowest key, from the nearest preset body (so the keys stay on whole octaves of C/A) */
 const BASE = (b: BodyMix) => BASES[nearestBody(b)];
+
+const NOTES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+export const midiNoteName = (note: number) => `${NOTES[((note % 12) + 12) % 12]}${Math.floor(note / 12) - 1}`;
+
+/** Play, Sing and Beatbox share one card and keep their mode-specific note routing in the store. */
+export function PerformanceKeys() {
+  const pitch = useStore((s) => s.source.f0);
+  const bass = useStore((s) => s.bassNote);
+  const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
+  useEffect(ensureDictionary, []);
+
+  return (
+    <Screen
+      className="s-keys performance-keys"
+      title="Keys"
+      lead={<span className="key-readout">Voice pitch {Math.round(pitch)} Hz</span>}
+      tools={
+        <>
+          <span className="key-readout">Bass · Hum note {midiNoteName(bass)}</span>
+          {next && <span className="key-readout">Next: {next}</span>}
+          <MidiButton />
+        </>
+      }
+    >
+      <Keys />
+    </Screen>
+  );
+}
 
 export function Keys() {
   const body = useStore((s) => s.body);

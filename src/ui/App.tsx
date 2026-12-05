@@ -8,7 +8,7 @@ import { Stroboscope } from "./components/Stroboscope.tsx";
 import { SpectrumView } from "./components/SpectrumView.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
-import { Keys, MidiButton } from "./components/Keys.tsx";
+import { PerformanceKeys } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
 import { Segmented, Toggle } from "./components/Controls.tsx";
 import { Chip, Screen } from "./components/Screen.tsx";
@@ -178,7 +178,6 @@ function PlayActions() {
 }
 
 function PlayRight() {
-  const f0 = useStore((s) => s.source.f0);
   return (
     <div className="right right-play">
       <PlayActions />
@@ -197,9 +196,7 @@ function PlayRight() {
       <Screen className="s-voice" title="Voice">
         <VoiceControls />
       </Screen>
-      <Screen className="s-keys" title="Keys" sub={`${Math.round(f0)} Hz`} tools={<MidiButton />}>
-        <Keys />
-      </Screen>
+      <PerformanceKeys />
     </div>
   );
 }

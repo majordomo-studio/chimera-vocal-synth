@@ -3,7 +3,7 @@ import { useStore } from "../store.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { BEAT_SOUNDS, BEAT_PRESETS, formatBeat, parseBeat, type Airstream } from "../../wasm/engine.ts";
-import { Keys, MidiButton } from "./Keys.tsx";
+import { midiNoteName, PerformanceKeys } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
@@ -20,9 +20,6 @@ const AIR: Record<Airstream, string> = {
   ingressive: "Breath in",
   voiced: "Voice",
 };
-
-const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
-const noteName = (m: number) => `${NOTE[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
 
 /** Step under the playhead, polled from telemetry (re-renders only when it changes). */
 export function useBeatStep(): number {
@@ -127,7 +124,7 @@ function Sequencer() {
                 aria-pressed={on}
                 aria-label={`${s.name}, step ${i + 1}`}
               >
-                {on && s.id === "m" && st?.note !== undefined ? <span className="cell-note">{noteName(st.note)}</span> : null}
+                {on && s.id === "m" && st?.note !== undefined ? <span className="cell-note">{midiNoteName(st.note)}</span> : null}
               </button>
             );
           })}
@@ -240,10 +237,7 @@ export function BeatboxRight() {
       <Screen className="s-transport" title="Tempo">
         <Transport />
       </Screen>
-      {/* the keys hum a bass note under the beat */}
-      <Screen className="s-keys s-keys-compact" title="Bass" tools={<MidiButton />}>
-        <Keys />
-      </Screen>
+      <PerformanceKeys />
     </div>
   );
 }
