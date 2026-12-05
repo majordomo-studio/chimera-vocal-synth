@@ -39,12 +39,12 @@ export function PerformanceKeys() {
         </>
       }
     >
-      <Keys keyCount={49} />
+      <Keys keyCount={49} showLabels />
     </Screen>
   );
 }
 
-export function Keys({ keyCount = 25 }: { keyCount?: number } = {}) {
+export function Keys({ keyCount = 25, showLabels = false }: { keyCount?: number; showLabels?: boolean } = {}) {
   const body = useStore((s) => s.body);
   const held = useStore((s) => s.heldNotes);
   const noteOn = useStore((s) => s.noteOn);
@@ -124,6 +124,8 @@ export function Keys({ keyCount = 25 }: { keyCount?: number } = {}) {
   const notes = Array.from({ length: keyCount }, (_, i) => base + i);
   const isBlack = (m: number) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
   const whites = notes.filter((m) => !isBlack(m));
+  const blackWidth = (showLabels ? (62 / 73) * 100 : 33) / whites.length;
+  const label = (midi: number) => showLabels && <span className="key-note" aria-hidden="true">{midiNoteName(midi).replace("♯", "#")}</span>;
   const press = (m: number) => (e: React.PointerEvent) => {
     (e.target as Element).setPointerCapture(e.pointerId);
     byPointer.current.set(e.pointerId, m);
@@ -135,7 +137,10 @@ export function Keys({ keyCount = 25 }: { keyCount?: number } = {}) {
       <div className="keys" data-layout="layered" aria-label="Keyboard. Computer keys A to semicolon play notes; Z and X change octave.">
         <div className="white-row">
           {whites.map((m) => (
-            <button key={m} className={`key white${held.includes(m) ? " down" : ""}`} onPointerDown={press(m)} aria-label={`Note ${m}`} />
+            <button key={m} className={`key white${held.includes(m) ? " down" : ""}`} onPointerDown={press(m)}
+                    aria-label={`Note ${m}`} aria-description={showLabels ? midiNoteName(m) : undefined}>
+              {label(m)}
+            </button>
           ))}
         </div>
         <div className="black-row">
@@ -143,7 +148,12 @@ export function Keys({ keyCount = 25 }: { keyCount?: number } = {}) {
             const b = m + 1;
             const hasBlack = isBlack(b) && i < whites.length - 1;
             return hasBlack ? (
-              <button key={b} className={`key black${held.includes(b) ? " down" : ""}`} style={{ left: `${((i + 1) / whites.length) * 100}%`, width: `${33 / whites.length}%` }} onPointerDown={press(b)} aria-label={`Note ${b}`} />
+              <button key={b} className={`key black${held.includes(b) ? " down" : ""}`}
+                      style={{ left: `${((i + 1) / whites.length) * 100}%`, width: `${blackWidth}%` }}
+                      onPointerDown={press(b)} aria-label={`Note ${b}`}
+                      aria-description={showLabels ? midiNoteName(b) : undefined}>
+                {label(b)}
+              </button>
             ) : null;
           })}
         </div>
