@@ -1,5 +1,6 @@
 import { useStore } from "../store.ts";
-import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
+import type { EncoderPage } from "./Encoder.tsx";
+import { PerformanceEncoderPages } from "./PerformanceControlPanel.tsx";
 
 const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 export const noteName = (f: number) => {
@@ -69,5 +70,5 @@ export function VoiceControls() {
       ],
     },
   ];
-  return <EncoderPages label="Voice" pages={pages} />;
+  return <PerformanceEncoderPages label="Voice" pages={pages} />;
 }

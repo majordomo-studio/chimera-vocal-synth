@@ -7,7 +7,7 @@ import { midiNoteName } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
 import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
-import { EncoderPages } from "./Encoder.tsx";
+import { PerformanceEncoderPages } from "./PerformanceControlPanel.tsx";
 import { Spectrogram } from "./Spectrogram.tsx";
 import type { InfoFn, SlotsFn } from "./AnatomyView.tsx";
 import { V } from "../colors.ts";
@@ -172,7 +172,7 @@ export function BeatboxTempoControls() {
   const beat = useStore((s) => s.beat);
   const setTempo = useStore((s) => s.setBeatTempo);
   return (
-    <EncoderPages
+    <PerformanceEncoderPages
       label="Transport"
       columns={2}
       pages={[

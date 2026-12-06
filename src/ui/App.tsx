@@ -1,18 +1,17 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "./store.ts";
 import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin } from "../audio/pluginBridge.ts";
 import { AnatomyView } from "./components/AnatomyView.tsx";
 import { VocalScopes } from "./components/VocalScopes.tsx";
-import { SpectrumView } from "./components/SpectrumView.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
-import { PerformanceControlPanel } from "./components/PerformanceControlPanel.tsx";
+import { PerformanceControlPanel, PerformanceEncoderPages } from "./components/PerformanceControlPanel.tsx";
 import { PerformanceKeys } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
 import { Segmented, Toggle } from "./components/Controls.tsx";
 import { Chip, Screen } from "./components/Screen.tsx";
-import { SpeakingRate, SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
+import { SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
 import { BestiaryRight } from "./components/BestiaryPanel.tsx";
 import { CreatureView } from "./components/CreatureView.tsx";
 import { BeatboxRight, BeatboxTempoControls, BeatOverlay, beatInfo, beatSlots } from "./components/BeatboxPanel.tsx";
@@ -69,19 +68,21 @@ function TopBar() {
                 { value: "beatbox", label: "Beatbox" },
               ]
             : [
+                { value: "sing", label: "Sing" },
                 { value: "play", label: "Play" },
                 { value: "speak", label: "Speak" },
-                { value: "sing", label: "Sing" },
-                { value: "bestiary", label: "Bestiary" },
                 { value: "beatbox", label: "Beatbox" },
+                { value: "bestiary", label: "Bestiary" },
               ]
         }
       />
       <div className="topbar-right">
-        <label className="volume">
-          <span>Volume</span>
-          <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} style={{ "--pos": `${volume * 100}%` } as React.CSSProperties} />
-        </label>
+        {mode === "bestiary" && (
+          <label className="volume">
+            <span>Volume</span>
+            <input type="range" min={0} max={1} step={0.01} value={volume} onChange={(e) => setVolume(Number(e.target.value))} style={{ "--pos": `${volume * 100}%` } as React.CSSProperties} />
+          </label>
+        )}
         {stopped ? (
           <span className="load error">{stopped}</span>
         ) : started ? (
@@ -115,31 +116,34 @@ function ViewToggles() {
   const bestiary = useStore((s) => s.mode === "bestiary");
   return (
     <div className="view-toggles">
-      {!bestiary && <Toggle label="3D" checked={view.threeD} onChange={(v) => setView({ threeD: v })} />}
+      {!bestiary && <Toggle label="3D" showsIndicator={false} checked={view.threeD} onChange={(v) => setView({ threeD: v })} />}
       <Toggle label="Sound pressure" checked={view.pressure} onChange={(v) => setView({ pressure: v })} />
       {!bestiary && <Toggle label="Airflow" checked={view.particles} onChange={(v) => setView({ particles: v })} />}
       <Toggle label={bestiary ? "Labels" : "Measurements"} checked={view.calipers} onChange={(v) => setView({ calipers: v })} />
-      {!bestiary && <Toggle label="Grid" checked={view.grid} onChange={(v) => setView({ grid: v })} />}
+      {!bestiary && <Toggle label="Grid" showsIndicator={false} checked={view.grid} onChange={(v) => setView({ grid: v })} />}
     </div>
   );
 }
 
-/** Three body presets and the triangle for blending between them. */
+/** Three body presets and a pad for adjusting adult balance and child blend. */
 function BodyControl() {
   const body = useStore((s) => s.body);
   const setBody = useStore((s) => s.setBody);
   return (
     <div className="body-control">
-      <Segmented<BodyName>
-        label="Body"
-        value={presetOf(body)}
-        onChange={(b) => setBody(PRESETS[b])}
-        options={[
-          { value: "male", label: "Male" },
-          { value: "female", label: "Female" },
-          { value: "child", label: "Child" },
-        ]}
-      />
+      <div className="body-control-heading">
+        <span>Body blend</span>
+        <Segmented<BodyName>
+          label="Body"
+          value={presetOf(body)}
+          onChange={(b) => setBody(PRESETS[b])}
+          options={[
+            { value: "male", label: "Male" },
+            { value: "female", label: "Female" },
+            { value: "child", label: "Child" },
+          ]}
+        />
+      </div>
       <BodyPad />
     </div>
   );
@@ -188,17 +192,17 @@ function PlayActions() {
   );
 }
 
+const showPlayVowels = false;
+
 function PlayRight() {
   return (
     <div className="right right-play">
-      <PlayActions />
-      <VocalScopes />
-      <Screen watch className="s-spec" title="Spectrum">
-        <SpectrumView />
-      </Screen>
-      <Screen className="s-vowels" title="Vowels" sub="F1 / F2">
-        <VowelMap />
-      </Screen>
+      <VocalScopes showsSpectrum controls={<PlayActions />} />
+      {showPlayVowels && (
+        <Screen className="s-vowels" title="Vowels" sub="F1 / F2">
+          <VowelMap />
+        </Screen>
+      )}
     </div>
   );
 }
@@ -216,19 +220,41 @@ export function App() {
 
 function Wall() {
   const mode = useStore((s) => s.mode);
+  const wall = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const display = wall.current;
+    const sing = display?.querySelector(".right-sing");
+    if (!display || !sing) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry?.borderBoxSize[0]?.blockSize ?? 0;
+      if (height > 0) display.style.setProperty("--sing-display-height", height + "px");
+      else display.style.removeProperty("--sing-display-height");
+    });
+    observer.observe(sing, { box: "border-box" });
+    return () => {
+      observer.disconnect();
+      display.style.removeProperty("--sing-display-height");
+    };
+  }, [mode]);
+
   return (
     <div className={`app text-colors mode-${mode}${inPlugin ? " in-plugin" : ""}`}>
       <TopBar />
       <main className="voice-workspace">
         {mode !== "bestiary" && (
           <PerformanceControlPanel mode={mode}>
-            {mode === "play" ? <VoiceControls /> : mode === "speak" ? <SpeakingRate /> : mode === "sing" ? <SongControls /> : <BeatboxTempoControls />}
+            {mode === "play" ? <VoiceControls /> : mode === "speak" ? <PerformanceEncoderPages label="Voice" columns={0} pages={[{ name: "Output", encoders: [] }]} /> : mode === "sing" ? <SongControls /> : <BeatboxTempoControls />}
           </PerformanceControlPanel>
         )}
-        <div className={`wall wall-${mode}`}>
+        <div className={`wall wall-${mode}`} ref={wall}>
           <LeftScreen />
           {mode === "play" ? <PlayRight /> : mode === "speak" ? <SpeakRight /> : mode === "sing" ? <SingRight /> : mode === "beatbox" ? <BeatboxRight /> : <BestiaryRight />}
           {(mode === "play" || mode === "sing" || mode === "beatbox") && <PerformanceKeys key={mode} />}
+          {mode !== "sing" && mode !== "bestiary" && (
+            <div className="sing-height-reference" aria-hidden="true" inert>
+              <SingRight measuresHeightOnly />
+            </div>
+          )}
         </div>
       </main>
       {inPlugin && <ResizeGrip />}

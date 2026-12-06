@@ -142,7 +142,7 @@ export interface EncoderPage {
  * Four encoders at a time, with page tabs. The page shown is presentation only. Slots keep their
  * positions across pages (so a colour stays put); a single short page can use fewer columns.
  */
-export function EncoderPages(props: { pages: EncoderPage[]; footer?: ReactNode; label: string; columns?: number }) {
+export function EncoderPages(props: { pages: EncoderPage[]; footer?: ReactNode; label: string; columns?: number; leading?: ReactNode }) {
   const cols = props.columns ?? 4;
   const [page, setPage] = useState(0);
   const p = props.pages[Math.min(page, props.pages.length - 1)];
@@ -157,7 +157,8 @@ export function EncoderPages(props: { pages: EncoderPage[]; footer?: ReactNode; 
           ))}
         </div>
       )}
-      <div className={`enc-row cols-${cols}`} role="group" aria-label={p.name}>
+      <div className={`enc-row cols-${cols + (props.leading ? 1 : 0)}`} role="group" aria-label={p.name}>
+        {props.leading}
         {Array.from({ length: cols }, (_, i) => i).map((i) => (p.encoders[i] ? <Encoder key={`${p.name}-${p.encoders[i].label}`} {...p.encoders[i]} slot={i} /> : <div key={`empty-${i}`} className="encoder empty" aria-hidden="true" />))}
       </div>
       {props.footer && <div className="enc-footer">{props.footer}</div>}

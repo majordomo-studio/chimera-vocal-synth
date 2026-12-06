@@ -3,7 +3,7 @@ import { usePhosphor } from "../usePhosphor.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { useStore } from "../store.ts";
 import { TEXT, V, mix } from "../colors.ts";
-import { beam, label, LABEL_MIN, seg } from "../render/vector.ts";
+import { beam, label, labelBlock, LABEL_MIN, seg } from "../render/vector.ts";
 
 const FMIN = 60, FMAX = 12000;
 const DB_LO = -100, DB_HI = -30;
@@ -83,7 +83,10 @@ export function Spectrogram() {
     }
     label(ctx, "NOW", left + frontW + 6, base + 3, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.14 });
     label(ctx, `${(SLICES * EVERY).toFixed(0)} S AGO`, right + 4, base - depthY + 3, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.14 });
-    if (!started) label(ctx, "START AUDIO TO SEE THE SOUND", left, 24, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
+    if (!started) {
+      labelBlock(ctx, "START AUDIO TO SEE THE SOUND", left, 24 - LABEL_MIN * 0.35, w - 2 * left,
+        { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
+    }
   });
   return <canvas ref={ref} className="instrument-canvas" aria-label="Waterfall spectrogram of the last two seconds of output" role="img" />;
 }

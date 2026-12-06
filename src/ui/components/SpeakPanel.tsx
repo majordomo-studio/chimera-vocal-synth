@@ -5,7 +5,7 @@ import { useSing } from "../singing.ts";
 import { speakText, speakPhrases, stopSpeaking, onPlan, currentPlan, spokenWordNow, speakingNow, useSpeech } from "../speech.ts";
 import { mouthWords } from "../mouthWords.ts";
 import { tokenizeIpa, type Lang } from "../../wasm/engine.ts";
-import { Menu, Slider } from "./Controls.tsx";
+import { Slider } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
@@ -156,7 +156,7 @@ function Lines() {
   );
 }
 
-export function SpeakingRate() {
+function SpeakingRate() {
   const rate = useSpeech((s) => s.rate);
   const edit = useSpeech((s) => s.edit);
   return <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={(v) => edit({ rate: v })} format={(v) => `${v.toFixed(2)}×`} />;
@@ -218,60 +218,53 @@ export function SpeakRight() {
 
   return (
     <div className="right right-speak">
-      <ActionBar label="Speak" onSpace={press}>
-        <PrimaryButton label="Speak" playing={speaking} busy={busy ? "Preparing…" : null} onClick={press} />
-        {/* puts an example in the box: the menu always reads Examples, since the box shows the words */}
-        {!inPlugin && (
-        <Menu
-          label="Examples"
-          value=""
-          options={[{ value: "", label: "Examples", disabled: true }, ...EXAMPLES[lang].map((ex) => ({ value: ex, label: ex }))]}
-          onChange={(ex) => edit({ text: ex, ipa: false })}
-        />
-        )}
-        {/* the plugin reads Latin script as English (other scripts by their own front ends) */}
-        {!inPlugin && <LangPick value={lang} onChange={pickLang} off={ipa} />}
-        <Chip on={ipa} onClick={() => setIpa(!ipa)}>
-          Text is IPA
-        </Chip>
-      </ActionBar>
-      <Screen className="s-say" label="What to say">
-        <div className={`say${inPlugin ? " say-lined" : ""}`}>
-          <div className="say-row">
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void speak();
-                e.stopPropagation();
-              }}
-              rows={2}
-              spellCheck={!ipa}
-              lang={ipa ? undefined : lang}
-              aria-label={ipa ? "IPA to speak" : "Text to speak"}
-              placeholder={ipa ? "Type IPA, for example ˈhɛloʊ" : inPlugin ? "One line per note" : "Type something for the voice to say"}
-            />
-          </div>
-          <div className="say-row">
-            <div className="say-read">
-              <p className="transcription" aria-live="polite">
-                {trans ? `/${trans}/` : ""}
-              </p>
-              <div className="say-skipped" aria-live="polite">
-                {skipped.map((l) => (
-                  <p key={l.what}>
-                    {l.what}: <span className="say-skipped-sym">{l.symbols.join(" ")}</span>
-                  </p>
-                ))}
+      <div className="speak-display" role="group" aria-label="Speech editor and charts">
+        <Screen className="s-say" title="What to say" tools={inPlugin ? undefined : <LangPick value={lang} onChange={pickLang} off={ipa} />}>
+          <ActionBar label="Speak" onSpace={press} embedded>
+            <PrimaryButton label="Speak" playing={speaking} busy={busy ? "Preparing…" : null} onClick={press} />
+            <div className="act-slider"><SpeakingRate /></div>
+            <Chip on={ipa} onClick={() => setIpa(!ipa)}>
+              Text is IPA
+            </Chip>
+          </ActionBar>
+          <div className={`say${inPlugin ? " say-lined" : ""}`}>
+            <div className="say-row">
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void speak();
+                  e.stopPropagation();
+                }}
+                rows={inPlugin ? 2 : Math.min(4, text.split("\n").length)}
+                spellCheck={!ipa}
+                lang={ipa ? undefined : lang}
+                aria-label={ipa ? "IPA to speak" : "Text to speak"}
+                placeholder={ipa ? "Type IPA, for example ˈhɛloʊ" : inPlugin ? "One line per note" : "Type something for the voice to say"}
+              />
+            </div>
+            <div className="say-row">
+              <div className="say-read">
+                <p className="transcription" aria-live="polite">
+                  {trans ? `/${trans}/` : ""}
+                </p>
+                <div className="say-skipped" aria-live="polite">
+                  {skipped.map((l) => (
+                    <p key={l.what}>
+                      {l.what}: <span className="say-skipped-sym">{l.symbols.join(" ")}</span>
+                    </p>
+                  ))}
+                </div>
               </div>
             </div>
+            {inPlugin && <Lines />}
           </div>
-          {inPlugin && <Lines />}
-        </div>
-      </Screen>
-      <Screen watch className="s-score" title="Gestural score">
-        <ScoreView />
-      </Screen>
+        </Screen>
+        <VocalScopes />
+        <Screen watch className="s-score" title="Gestural score">
+          <ScoreView />
+        </Screen>
+      </div>
       <Screen
         className="s-chart"
         title="Consonants"
@@ -288,7 +281,6 @@ export function SpeakRight() {
       >
         <ConsonantChart onPad={(c) => void pad(c)} />
       </Screen>
-      <VocalScopes />
     </div>
   );
 }

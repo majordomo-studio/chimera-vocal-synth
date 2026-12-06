@@ -226,14 +226,67 @@ function inspect(): Problem[] {
     }
   }
 
+  const viewToggles = document.querySelector(".tract-controls .view-toggles");
+  if (viewToggles && visible(viewToggles)) {
+    const rowBounds = new Map<number, { left: number; right: number }>();
+    for (const toggle of viewToggles.children) {
+      const { top, left, right } = toggle.getBoundingClientRect();
+      const row = rowBounds.get(top);
+      rowBounds.set(top, { left: row?.left ?? left, right });
+    }
+    const { left, right } = viewToggles.closest(".tract-controls")!.getBoundingClientRect();
+    for (const row of rowBounds.values()) {
+      if (Math.abs((row.left + row.right - left - right) / 2) > TOL) {
+        problems.push({ kind: "alignment", detail: "Tract view controls are off-center" });
+      }
+    }
+  }
+
   // on a phone, what you touch comes before what you only watch: no screen under a `watch` one
   // (the phone layout: styles.css, max-width 640px)
   if (window.innerWidth <= 640) {
-    const column = [...document.querySelectorAll(".wall > .right > :is(.screen, .vocal-scopes), .wall > .performance-keys")].filter(visible).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    const column = [...document.querySelectorAll(".wall > .right:not(.right-sing) > :is(.screen, .vocal-scopes, .speak-display), .wall > :is(.performance-keys, .right-sing)")].filter(visible).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
     let watched: Element | undefined;
     for (const s of column) {
       if (s.classList.contains("watch")) watched ??= s;
       else if (watched) problems.push({ kind: "order", detail: `${s.getAttribute("aria-label")} sits below ${watched.getAttribute("aria-label")}, which only shows: on a phone the screens you touch come first` });
+    }
+  }
+
+  // The raised keys use two-thirds of the FM-1 reference lengths on desktop.
+  // Read layout heights before any plug-in window scaling.
+  const keyboard = document.querySelector(".performance-keys");
+  if (keyboard && visible(keyboard)) {
+    const singWall = keyboard.closest(".wall-sing");
+    if (singWall) {
+      const group = singWall.querySelector(".right-sing");
+      const panel = group?.getBoundingClientRect();
+      const lyrics = group?.querySelector(".s-lyrics");
+      const pitch = group?.querySelector(".s-roll");
+      const spectrum = group?.querySelector(".s-spec");
+      const rows = [lyrics, pitch, spectrum].map((element) => element?.getBoundingClientRect());
+      if (!panel || keyboard.previousElementSibling !== group ||
+          panel.bottom > keyboard.getBoundingClientRect().top + TOL ||
+          lyrics?.nextElementSibling !== pitch || pitch?.nextElementSibling !== spectrum ||
+          rows.some((row) => !row || Math.abs(row.left - panel.left) > TOL || Math.abs(row.right - panel.right) > TOL) ||
+          !rows[0] || !rows[1] || Math.abs(rows[0].bottom - rows[1].top) > TOL) {
+        problems.push({ kind: "lyrics-layout", detail: "Lyrics must join Pitch and Spectrum directly above the keyboard with matching edges" });
+      }
+    }
+    const compact = matchMedia("(max-width: 1100px)").matches;
+    const white = keyboard.querySelector<HTMLElement>(".key.white")?.offsetHeight ?? 0;
+    const black = keyboard.querySelector<HTMLElement>(".key.black")?.offsetHeight ?? 0;
+    if (Math.abs(white - (compact ? 125 : 251)) > 2 || Math.abs(black - (compact ? 82 : 164)) > 2) {
+      problems.push({ kind: "key-height", detail: `white and black keys measured ${white}px and ${black}px` });
+    }
+  }
+
+  const focused = document.activeElement;
+  if (focused?.matches(":focus-visible")) {
+    const style = getComputedStyle(focused);
+    const [red, green, blue] = style.outlineColor.match(/\d+/g)?.map(Number) ?? [];
+    if (style.outlineStyle !== "none" && Math.max(red, green, blue) - Math.min(red, green, blue) > 5) {
+      problems.push({ kind: "focus-color", detail: `${nameOf(focused)} uses a colored focus outline` });
     }
   }
 
@@ -430,9 +483,35 @@ async function main() {
     // the plugin's page polls every frame, so its network is never idle
     await page.goto(url, { waitUntil: plugin ? "load" : "networkidle" });
     await page.waitForSelector(".topbar", { timeout: 15000 });
+    let sharedTractSize: { width: number; height: number } | undefined;
     for (const m of modes) {
       await mode(m);
       await check(m);
+      if (m !== "bestiary") {
+        const size = await page.locator(".human-tract").evaluate((tract: HTMLElement) => ({
+          width: tract.offsetWidth,
+          height: tract.offsetHeight,
+        }));
+        sharedTractSize ??= size;
+        if (Math.abs(size.width - sharedTractSize.width) > 1 || Math.abs(size.height - sharedTractSize.height) > 1) {
+          errors++;
+          console.log(`  ERROR tract-size ${w}x${h} ${m}: ${size.width}×${size.height}, expected ${sharedTractSize.width}×${sharedTractSize.height}`);
+        }
+        if (m === "sing" && w >= 1101) {
+          const chartHeight = await page.locator(".wall-sing > .right-sing").evaluate((charts: HTMLElement) => charts.offsetHeight);
+          if (Math.abs(size.height - chartHeight) > 1) {
+            errors++;
+            console.log(`  ERROR tract-height ${w}x${h} ${m}: ${size.height}px, chart panel is ${chartHeight}px`);
+          }
+        }
+      }
+    }
+    if (modes.includes("play")) {
+      await mode("play");
+      await page.keyboard.press("Tab");
+      await page.getByRole("button", { name: /^Breathe$/ }).focus();
+      await check("play, keyboard focus");
+      await page.locator("button.act-primary").evaluate(button => (button as HTMLElement).blur());
     }
     // each tab's main button starts the audio: Play's breathes (then stop breathing). The plugin's
     // voice is already running.

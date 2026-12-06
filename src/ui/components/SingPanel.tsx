@@ -12,7 +12,7 @@ import { PianoRoll } from "./PianoRoll.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
-import { EncoderPages } from "./Encoder.tsx";
+import { PerformanceEncoderPages } from "./PerformanceControlPanel.tsx";
 import { noteName } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
 
@@ -108,7 +108,7 @@ export function SongControls() {
   const key = useSing((s) => s.key);
   const setKey = useSing((s) => s.setKey);
   return (
-    <EncoderPages
+    <PerformanceEncoderPages
       label="Song voice"
       pages={[
         {
@@ -147,7 +147,7 @@ export function SongControls() {
  * starting, the dictionary loading) counts as playing: Stop cancels it, and choosing another tune
  * replaces it. Record video sings it again into a clip of the face screen (Share and Save once it's done).
  */
-function SingActions() {
+function SingActions({ measuresHeightOnly }: { measuresHeightOnly: boolean }) {
   const start = useStore((s) => s.start);
   const playing = useSing((s) => s.playing);
   const tune = useSing((s) => s.tune);
@@ -229,7 +229,7 @@ function SingActions() {
   const press = () => (playing || pending ? stop() : sing(tune));
   const share = clip && typeof navigator.canShare === "function" && navigator.canShare({ files: [clip.file] });
   return (
-    <ActionBar label="Song" onSpace={press}>
+    <ActionBar label="Song" onSpace={measuresHeightOnly ? undefined : press} embedded>
       <PrimaryButton label="Sing" playing={(!!playing || pending) && !recording} busy={recording ? "Recording…" : null} onClick={press} />
       <Menu
         label="Tune"
@@ -260,21 +260,27 @@ function SingActions() {
   );
 }
 
-/** Sing mode's right column: the song button, the pitch roll, the lyrics, and the spectrum with the ring. */
-export function SingRight() {
+function SingLyrics({ measuresHeightOnly }: { measuresHeightOnly: boolean }) {
+  return (
+    <Screen className="s-lyrics" title="Lyrics" tools={inPlugin ? undefined : <LyricsLang />}>
+      {/* The plugin sings what the host plays, so it has no tune or recording controls. */}
+      {!inPlugin && <SingActions measuresHeightOnly={measuresHeightOnly} />}
+      <Lyrics />
+    </Screen>
+  );
+}
+
+/** Sing mode's right column: lyrics, pitch roll, and spectrum with the ring. */
+export function SingRight({ measuresHeightOnly = false }: { measuresHeightOnly?: boolean }) {
   const ring = useStore((s) => s.artic.epilarynx >= RING - 0.05);
   return (
-    <div className="right right-sing">
-      {/* the plugin sings what the host plays: no tunes to sing or record */}
-      {!inPlugin && <SingActions />}
+    <div className="right right-sing" role="group" aria-label="Lyrics, pitch, and spectrum">
+      <SingLyrics measuresHeightOnly={measuresHeightOnly} />
       <Screen watch className="s-roll" title="Pitch">
-        <PianoRoll />
-      </Screen>
-      <Screen className="s-lyrics" title="Lyrics" tools={inPlugin ? undefined : <LyricsLang />}>
-        <Lyrics />
+        {!measuresHeightOnly && <PianoRoll />}
       </Screen>
       <Screen watch className="s-spec" title="Spectrum" sub={ring ? "Ring on" : ""}>
-        <SpectrumView ring={ring} />
+        {!measuresHeightOnly && <SpectrumView ring={ring} />}
       </Screen>
     </div>
   );

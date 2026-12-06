@@ -56,11 +56,19 @@ export function drawReadouts(ctx: CanvasRenderingContext2D, w: number, h: number
     dot(ctx, x + 3, rowY + 4, 3, slot.color);
     label(ctx, slot.label.toUpperCase(), x + 10, rowY + 8, { size: LABEL_MIN, color: slot.color });
     const baseline = rowY + 16 + big;
-    const value = slot.value.toUpperCase();
-    const options = { size: slot.value.length > 4 ? big * 0.76 : big, color: slot.color, weight: "m" as const };
-    if (slot.ipa) ipaGlyph(ctx, x + big * 0.47, baseline, slot.value, big * 1.4, slot.color);
-    else label(ctx, value, x, baseline, options);
-    if (slot.unit) label(ctx, slot.unit.toUpperCase(), x + labelWidth(ctx, value, options) + 3, baseline,
-                         { size: LABEL_MIN, color: slot.color });
+    const cellRight = x + cellWidth - 8;
+    const unit = slot.unit?.toUpperCase();
+    const unitOptions = { size: LABEL_MIN, color: slot.color, align: "right" as const };
+    const valueRight = unit ? cellRight - labelWidth(ctx, unit, unitOptions) - 3 : cellRight;
+    const valueSize = big * 0.85 * (slot.value.length > 4 ? 0.76 : 1);
+    if (slot.ipa) {
+      const glyphSize = valueSize * 1.4;
+      const glyphWidth = labelWidth(ctx, slot.value, { size: glyphSize });
+      ipaGlyph(ctx, valueRight - glyphWidth / 2, baseline, slot.value, glyphSize, slot.color);
+    } else {
+      label(ctx, slot.value.toUpperCase(), valueRight, baseline,
+            { size: valueSize, color: slot.color, weight: "m", align: "right" });
+    }
+    if (unit) label(ctx, unit, cellRight, baseline, unitOptions);
   });
 }

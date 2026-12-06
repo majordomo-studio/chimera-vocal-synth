@@ -35,9 +35,9 @@ export function Slider(props: {
   );
 }
 
-export function Toggle(props: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
+export function Toggle(props: { label: string; checked: boolean; onChange: (v: boolean) => void; showsIndicator?: boolean }) {
   return (
-    <label className="toggle">
+    <label className={props.showsIndicator === false ? "toggle text-only" : "toggle"}>
       <input type="checkbox" checked={props.checked} onChange={(e) => props.onChange(e.target.checked)} />
       <span>{props.label}</span>
     </label>
