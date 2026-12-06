@@ -1898,6 +1898,8 @@ button.primary.large {
   padding-inline: 12px;
 }
 
+:is(.wall-play, .wall-sing) > .performance-keys .screen-head { padding-block-start: 0; }
+
 .performance-keys .screen-title {
   color: #262b2b;
   text-shadow: none;
@@ -3280,8 +3282,6 @@ html.in-browser .resize-grip {
   font: 500 13px system-ui, sans-serif;
   letter-spacing: normal;
   margin-inline: calc(-1 * var(--app-inline-padding));
-  /* Keep the content below the controls at its original position. */
-  margin-block-end: calc(var(--app-row-gap) + 2px);
 }
 
 .voice-controls-face {
@@ -3301,14 +3301,12 @@ html.in-browser .resize-grip {
   padding-inline: var(--voice-face-inset);
 }
 
-:is(.voice-controls-play, .voice-controls-sing) .voice-controls-face { padding-block-start: 14px; }
+:is(.voice-controls-play, .voice-controls-sing) .voice-controls-face { padding-block: 14px 0; }
 
 .voice-controls .enc-row {
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 6px;
 }
-
-:is(.voice-controls-speak, .voice-controls-beatbox) { margin-block-end: 0; }
 
 :is(.voice-controls-speak, .voice-controls-beatbox) .voice-controls-face {
   --voice-face-inset: var(--app-inline-padding);
