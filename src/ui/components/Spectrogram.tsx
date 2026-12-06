@@ -18,7 +18,7 @@ const POINTS = 96;
  * spectral slices, newest in front in white, older ones behind in fading amber, each slice
  * hiding what is behind it.
  */
-export function Spectrogram() {
+export function Spectrogram({ showIdlePrompt = true }: { showIdlePrompt?: boolean }) {
   const st = useRef<{ slices: { t: number; v: Float32Array }[]; bins: Float32Array | null; last: number }>({ slices: [], bins: null, last: -Infinity });
   const ref = usePhosphor(({ ctx, w, h, now }) => {
     const s = st.current;
@@ -83,7 +83,7 @@ export function Spectrogram() {
     }
     label(ctx, "NOW", left + frontW + 6, base + 3, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.14 });
     label(ctx, `${(SLICES * EVERY).toFixed(0)} S AGO`, right + 4, base - depthY + 3, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.14 });
-    if (!started) {
+    if (showIdlePrompt && !started) {
       labelBlock(ctx, "START AUDIO TO SEE THE SOUND", left, 24 - LABEL_MIN * 0.35, w - 2 * left,
         { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
     }

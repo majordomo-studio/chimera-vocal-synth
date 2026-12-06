@@ -1368,6 +1368,7 @@ button.primary.large {
 /* ---------- the action bar: each tab's one bright button, in the same place at the top of the
    right column, with the few settings that belong beside it */
 .action-bar {
+  --action-label-size: 17px;
   grid-area: act;
   border-color: var(--blue-dim);
 }
@@ -1400,7 +1401,7 @@ button.primary.large {
   color: #fff4dc;
   font-family: var(--font);
   font-weight: 500;
-  font-size: 17px;
+  font-size: var(--action-label-size);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   text-shadow: 0 0 6px rgba(255, 179, 64, 0.55);
@@ -2412,13 +2413,13 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* Keep display insets and control positions while the black surface reaches the window edges. */
-:is(.wall-play, .wall-speak, .wall-sing) {
+:is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox) {
   position: relative;
   isolation: isolate;
 }
 
-:is(.wall-play, .wall-speak, .wall-sing)::before,
-.wall-play::after,
+:is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox)::before,
+:is(.wall-play, .wall-beatbox)::after,
 .wall-speak .speak-display::before {
   content: "";
   position: absolute;
@@ -2428,16 +2429,17 @@ input[type="range"]::-moz-range-thumb {
   pointer-events: none;
 }
 
-:is(.wall-play, .wall-speak, .wall-sing)::before {
+:is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox)::before {
   grid-column: 1 / -1;
   grid-row: 1 / 3;
 }
 
 .wall-speak::before { grid-row: 1 / 2; }
-.wall-play::after,
+
+:is(.wall-play, .wall-beatbox)::after,
 .wall-speak .speak-display::before { content: none; }
 
-:is(.wall-play, .wall-speak, .wall-sing) > .human-tract {
+:is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox) > .human-tract {
   background: transparent;
   border-color: transparent;
 }
@@ -2463,12 +2465,19 @@ input[type="range"]::-moz-range-thumb {
     grid-column: 1 / -1;
     grid-row: scopes / scopes-end;
   }
+
+  .wall-beatbox::before { grid-row: face / pads-end; }
+  .wall-beatbox::after {
+    content: "";
+    grid-column: 1 / -1;
+    grid-row: wf / wf-end;
+  }
 }
 
 .right-sing > .screen { background: transparent; }
 .right-sing > .s-spec { margin-top: 12px; }
 
-.sing-height-reference { display: none; }
+:is(.sing-height-reference, .speak-height-reference) { display: none; }
 
 @media (min-width: 1101px) {
   :is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox) {
@@ -2501,15 +2510,25 @@ input[type="range"]::-moz-range-thumb {
     align-self: center;
   }
 
+  .app:not(.in-plugin) .wall-beatbox > .left.human-tract { align-self: center; }
+
+  .app:not(.in-plugin) .wall-beatbox > .right-beatbox {
+    height: max(var(--sing-display-height, 0px), var(--speak-display-height, 0px));
+    padding-block: 14px 12px;
+    grid-template-rows: auto minmax(min-content, 1fr) auto;
+  }
+
+  .app:not(.in-plugin) .wall-beatbox .s-seq .screen-body { min-height: 122px; }
+
   .wall-sing { grid-template-rows: repeat(2, max-content); }
-  :is(.wall-play, .wall-sing)::before { grid-row: 1 / 2; }
+  :is(.wall-play, .wall-sing, .wall-beatbox)::before { grid-row: 1 / 2; }
   .wall-sing > :is(.left, .right-sing) { grid-row: 1; }
 
   .wall-sing > .human-tract { grid-column: 2; }
   .wall-sing > .right-sing { grid-column: 4; }
   .right-sing { grid-template-rows: auto minmax(196px, auto) minmax(200px, auto); }
 
-  .sing-height-reference {
+  :is(.sing-height-reference, .speak-height-reference) {
     position: absolute;
     display: block;
     visibility: hidden;
@@ -2651,6 +2670,17 @@ input[type="range"]::-moz-range-thumb {
   grid-template-areas: "act act" "seq seq" "pads wf";
 }
 
+.right-beatbox > .action-bar {
+  background: transparent;
+  border-color: transparent;
+}
+
+.right-beatbox > .action-bar .menu select {
+  font-size: var(--action-label-size);
+  font-weight: 500;
+  color: var(--label);
+}
+
 .s-seq { grid-area: seq; }
 .s-wf { grid-area: wf; }
 .s-pads { grid-area: pads; }
@@ -2674,12 +2704,13 @@ input[type="range"]::-moz-range-thumb {
 
 .s-seq .seq-row {
   display: grid;
-  grid-template-columns: 116px repeat(var(--steps), minmax(0, 1fr));
+  grid-template-columns: 126px repeat(var(--steps), minmax(0, 1fr));
   gap: 0;
   align-items: stretch;
 }
 
 .s-seq .seq-label {
+  padding-inline-end: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2763,7 +2794,7 @@ input[type="range"]::-moz-range-thumb {
   display: grid;
   grid-template-columns: auto 1fr;
   grid-template-rows: auto auto;
-  column-gap: 10px;
+  column-gap: 14px;
   align-items: center;
   align-content: center;
   min-height: 0;
@@ -3211,11 +3242,15 @@ html.in-browser .resize-grip {
 .in-plugin .right .action-bar .screen-body {
   padding: var(--action-bar-padding, 5px 10px);
 }
+.in-plugin .action-bar {
+  --action-label-size: 15px;
+}
+
 .in-plugin .act-primary {
   flex: none;
   min-height: 34px;
   padding: 5px 16px 5px 12px;
-  font-size: 15px;
+  font-size: var(--action-label-size);
 }
 
 /* ---------- Beatbox in the plugin: a window has to show it all without scrolling, so the pads

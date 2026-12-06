@@ -121,9 +121,10 @@ function ConsonantChart(props: { onPad: (c: string) => void }) {
 }
 
 /** Whether speech is sounding, polled each frame (re-renders only when it changes). */
-function useSpeaking(): boolean {
+function useSpeaking(observesPlayback: boolean): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
+    if (!observesPlayback) return;
     let raf = 0;
     const loop = () => {
       setOn(speakingNow());
@@ -131,7 +132,7 @@ function useSpeaking(): boolean {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [observesPlayback]);
   return on;
 }
 
@@ -162,7 +163,7 @@ function SpeakingRate() {
   return <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={(v) => edit({ rate: v })} format={(v) => `${v.toFixed(2)}×`} />;
 }
 
-export function SpeakRight() {
+export function SpeakRight({ measuresHeightOnly = false }: { measuresHeightOnly?: boolean }) {
   const body = useStore((s) => s.body);
   const f0 = useStore((s) => s.source.f0);
   const start = useStore((s) => s.start);
@@ -176,12 +177,12 @@ export function SpeakRight() {
   const [busy, setBusy] = useState(false);
   const [trans, setTrans] = useState(currentPlan()?.transcription ?? "");
   const [vowel, setVowel] = useState("ɑ");
-  const speaking = useSpeaking();
+  const speaking = useSpeaking(!measuresHeightOnly);
   useEffect(() => onPlan((p) => setTrans(p?.transcription ?? "")), []);
   // in the browser each visit starts afresh, on the first example of the words' language (the
   // plugin's box is the project's, so it stays)
   useEffect(() => {
-    if (!inPlugin) edit({ text: EXAMPLES[lang][0], ipa: false, rate: 1 });
+    if (!inPlugin && !measuresHeightOnly) edit({ text: EXAMPLES[lang][0], ipa: false, rate: 1 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // in IPA mode: the symbols in the box that the voice will not say, updated as the text changes
@@ -220,7 +221,7 @@ export function SpeakRight() {
     <div className="right right-speak">
       <div className="speak-display" role="group" aria-label="Speech editor and charts">
         <Screen className="s-say" title="What to say" tools={inPlugin ? undefined : <LangPick value={lang} onChange={pickLang} off={ipa} />}>
-          <ActionBar label="Speak" onSpace={press} embedded>
+          <ActionBar label="Speak" onSpace={measuresHeightOnly ? undefined : press} embedded>
             <PrimaryButton label="Speak" playing={speaking} busy={busy ? "Preparing…" : null} onClick={press} />
             <div className="act-slider"><SpeakingRate /></div>
             <Chip on={ipa} onClick={() => setIpa(!ipa)}>
@@ -260,27 +261,29 @@ export function SpeakRight() {
             {inPlugin && <Lines />}
           </div>
         </Screen>
-        <VocalScopes />
+        <VocalScopes measuresHeightOnly={measuresHeightOnly} />
         <Screen watch className="s-score" title="Gestural score">
-          <ScoreView />
+          {!measuresHeightOnly && <ScoreView />}
         </Screen>
       </div>
-      <Screen
-        className="s-chart"
-        title="Consonants"
-        sub="Between two vowels"
-        tools={
-          <div className="vowel-pick" role="group" aria-label="Vowel around it">
-            {["ɑ", "i", "u", "ə"].map((v) => (
-              <Chip key={v} on={vowel === v} onClick={() => setVowel(v)} className="ipa-chip">
-                {v}
-              </Chip>
-            ))}
-          </div>
-        }
-      >
-        <ConsonantChart onPad={(c) => void pad(c)} />
-      </Screen>
+      {!measuresHeightOnly && (
+        <Screen
+          className="s-chart"
+          title="Consonants"
+          sub="Between two vowels"
+          tools={
+            <div className="vowel-pick" role="group" aria-label="Vowel around it">
+              {["ɑ", "i", "u", "ə"].map((v) => (
+                <Chip key={v} on={vowel === v} onClick={() => setVowel(v)} className="ipa-chip">
+                  {v}
+                </Chip>
+              ))}
+            </div>
+          }
+        >
+          <ConsonantChart onPad={(c) => void pad(c)} />
+        </Screen>
+      )}
     </div>
   );
 }

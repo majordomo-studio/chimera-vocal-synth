@@ -229,7 +229,7 @@ export function BeatboxRight() {
         <Sequencer />
       </Screen>
       <Screen watch className="s-wf" title="Spectrogram">
-        <Spectrogram />
+        <Spectrogram showIdlePrompt={false} />
       </Screen>
       <Screen className="s-pads" title="Pads">
         <Pads />

@@ -225,15 +225,21 @@ function Wall() {
     const display = wall.current;
     const sing = display?.querySelector(".right-sing");
     if (!display || !sing) return;
-    const observer = new ResizeObserver(([entry]) => {
-      const height = entry?.borderBoxSize[0]?.blockSize ?? 0;
-      if (height > 0) display.style.setProperty("--sing-display-height", height + "px");
-      else display.style.removeProperty("--sing-display-height");
+    const speak = display.querySelector(".speak-height-reference .speak-display");
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const property = entry.target === sing ? "--sing-display-height" : "--speak-display-height";
+        const height = entry.borderBoxSize[0]?.blockSize ?? 0;
+        if (height > 0) display.style.setProperty(property, height + "px");
+        else display.style.removeProperty(property);
+      }
     });
     observer.observe(sing, { box: "border-box" });
+    if (speak) observer.observe(speak, { box: "border-box" });
     return () => {
       observer.disconnect();
       display.style.removeProperty("--sing-display-height");
+      display.style.removeProperty("--speak-display-height");
     };
   }, [mode]);
 
@@ -253,6 +259,11 @@ function Wall() {
           {mode !== "sing" && mode !== "bestiary" && (
             <div className="sing-height-reference" aria-hidden="true" inert>
               <SingRight measuresHeightOnly />
+            </div>
+          )}
+          {mode === "beatbox" && !inPlugin && (
+            <div className="speak-height-reference" aria-hidden="true" inert>
+              <SpeakRight measuresHeightOnly />
             </div>
           )}
         </div>
