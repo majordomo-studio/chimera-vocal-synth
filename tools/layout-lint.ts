@@ -508,10 +508,11 @@ async function main() {
     }
     if (modes.includes("play")) {
       await mode("play");
+      const breathe = page.getByRole("button", { name: /^Breathe$/ });
       await page.keyboard.press("Tab");
-      await page.getByRole("button", { name: /^Breathe$/ }).focus();
+      await breathe.focus();
       await check("play, keyboard focus");
-      await page.locator("button.act-primary").evaluate(button => (button as HTMLElement).blur());
+      await breathe.blur();
     }
     // each tab's main button starts the audio: Play's breathes (then stop breathing). The plugin's
     // voice is already running.

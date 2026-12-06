@@ -261,7 +261,7 @@ function Wall() {
               <SingRight measuresHeightOnly />
             </div>
           )}
-          {mode === "beatbox" && !inPlugin && (
+          {(mode === "play" || mode === "beatbox") && !inPlugin && (
             <div className="speak-height-reference" aria-hidden="true" inert>
               <SpeakRight measuresHeightOnly />
             </div>

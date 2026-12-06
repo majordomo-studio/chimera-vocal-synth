@@ -1343,6 +1343,17 @@ button.primary.large {
 
 .vocal-scopes > .action-bar .chip { background-color: var(--black); }
 
+:is(.right-play, .speak-display) > .vocal-scopes {
+  /* Match the outer screen's header inset, including its one-pixel border. */
+  padding-inline: 15px;
+}
+
+:is(.right-play, .speak-display) > .vocal-scopes > .screen > .screen-head {
+  padding-inline: 0;
+}
+
+.right-play .vocal-scopes > .action-bar { border: 0; }
+
 .right-play .s-vowels > .screen-head {
   column-gap: 8px;
 }
@@ -2500,6 +2511,10 @@ input[type="range"]::-moz-range-thumb {
   .wall-sing > .right-sing,
   .wall-speak .speak-display {
     align-self: center;
+  }
+
+  .app:not(.in-plugin) .wall-play > .right-play {
+    min-height: var(--speak-display-height, 0px);
   }
 
   .app:not(.in-plugin) .wall-beatbox > .left.human-tract { align-self: center; }

@@ -3,7 +3,6 @@ import { engine } from "../../audio/AudioEngine.ts";
 import { sameBody } from "../body.ts";
 import { useStore } from "../store.ts";
 import { useModel } from "../useModel.ts";
-import { VoiceModel } from "../analysis.ts";
 import { TEXT, V, heat, pressureLevel } from "../colors.ts";
 import { beam, beamPts, label, LABEL_MIN, type Pt, seg } from "../render/vector.ts";
 
@@ -77,8 +76,7 @@ export function TubeView() {
     seg(ctx, x0, axisY, x1, axisY, V.blueDim, 0.8, { dash: [2, 5], alpha: 0.8 });
 
     // landmarks
-    const f = m.frame(tele ? VoiceModel.articFromArray(tele.t.artic) : st.artic);
-    const marks: [number, string][] = [[0, "GLOTTIS"], [phLen, "VELUM"], [f.teethS, "TEETH"], [total, "LIPS"]];
+    const marks: [number, string][] = [[0, "GLOTTIS"], [phLen, "VELUM"], [total, "LIPS"]];
     let lastRight = -Infinity;
     for (const [s, name] of marks) {
       const x = x0 + s * sx;

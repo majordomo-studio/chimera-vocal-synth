@@ -4,7 +4,7 @@ import { engine } from "../../audio/AudioEngine.ts";
 import { sameBody } from "../body.ts";
 import { useStore } from "../store.ts";
 import { TEXT, V } from "../colors.ts";
-import { beam, beamPts, label, LABEL_MIN, labelBlock, type Pt, ring, seg } from "../render/vector.ts";
+import { beam, beamPts, label, LABEL_MIN, type Pt, ring, seg } from "../render/vector.ts";
 
 export const VOCAL_FOLD_SLOWDOWN = 100;
 
@@ -67,7 +67,8 @@ export function Stroboscope() {
     // waveforms
     const tx0 = cx + R + 22, tx1 = w - 12;
     if (tx1 - tx0 < 40) return;
-    const bandH = Math.max(12, (h - 52) / 2);
+    const stackReadouts = tx1 - tx0 < 112;
+    const bandH = Math.max(12, (h - (stackReadouts ? 64 : 52)) / 2);
     const yA0 = 16, yA1 = yA0 + bandH, yF0 = yA1 + 18, yF1 = yF0 + bandH;
     label(ctx, "AREA", tx1, yA0 - 4, { size: LABEL_MIN, color: TEXT.secondary, align: "right", ls: 0.18 });
     label(ctx, "FLOW", tx1, yF0 - 4, { size: LABEL_MIN, color: TEXT.secondary, align: "right", ls: 0.18 });
@@ -90,11 +91,12 @@ export function Stroboscope() {
       seg(ctx, px, yA0, px, yF1, V.white, 1, { alpha: 0.55, dash: [2, 3] });
       let opened = 0;
       for (let i = 0; i < n; i++) if (area[i] > minA + 0.002) opened++;
-      label(ctx, `OPEN ${Math.round((opened / n) * 100)}%`, tx0, h - 4, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
+      const openedY = h - (stackReadouts ? 16 : 4);
+      label(ctx, `OPEN ${Math.round((opened / n) * 100)}%`, tx0, openedY, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
       label(ctx, `${(a * 100).toFixed(1)} MM²`, tx1, h - 4, { size: LABEL_MIN, color: TEXT.secondary, align: "right", ls: 0.12 });
     } else {
       // in the area band, clear of the FLOW label below it
-      labelBlock(ctx, "MAKE A SOUND TO SEE THEM VIBRATE", tx0, (yA0 + yA1) / 2, tx1 - tx0, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16 });
+      label(ctx, "MAKE A SOUND", (tx0 + tx1) / 2, (yA0 + yA1) / 2, { size: LABEL_MIN, color: TEXT.secondary, ls: 0.16, align: "center" });
     }
   });
   return <canvas ref={ref} className="instrument-canvas" aria-label="Vocal folds seen from above, replayed slowly, with the glottal area and flow" role="img" />;
