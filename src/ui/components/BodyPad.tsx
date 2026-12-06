@@ -35,7 +35,7 @@ export function BodyPad() {
   return (
     <div className="body-pad-layout">
       <div className="body-pad-horizontal" aria-hidden="true">
-        <span>Male</span><span>Adult blend</span><span>Female</span>
+        <span>Male</span><span>Female</span>
       </div>
       <div
         className="body-pad"
