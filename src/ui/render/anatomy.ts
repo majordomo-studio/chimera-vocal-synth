@@ -16,7 +16,7 @@ import type { VoiceModel } from "../analysis.ts";
 import { V, heat, pressureLevel } from "../colors.ts";
 import { beam, beamPts, chaikin, dot, handle, label, ring, seg, type Pt } from "./vector.ts";
 import { buildProfile, Gaze, jawFn, VIEW, type Profile } from "./profile.ts";
-import { drawReadouts, tractDrawingWidth, type Slot } from "./readouts.ts";
+import { drawReadouts, tractDrawingWidth, type Slot, type TractReadoutLayout } from "./readouts.ts";
 import { Expression } from "./expression.ts";
 
 export type { Slot } from "./readouts.ts";
@@ -85,6 +85,15 @@ const ECHO_AGES = [0.09, 0.06, 0.03];
  * around the airway, is the duet page's.)
  */
 const HEAD = { x0: -9.4, x1: VIEW.x1, y0: VIEW.y0, y1: 23.5 };
+const HEAD_PADDING = { horizontal: 12, top: 10, bottom: 8 };
+
+/** Side View framing within the drawing area, in CSS pixels per body centimetre. */
+export function sideViewPixelsPerCentimetre(width: number, height: number): number {
+  return Math.max(1, Math.min(
+    (width - 2 * HEAD_PADDING.horizontal) / (HEAD.x1 - HEAD.x0),
+    (height - HEAD_PADDING.top - HEAD_PADDING.bottom) / (HEAD.y1 - HEAD.y0),
+  ));
+}
 
 const smoothstep = (a: number, b: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
@@ -149,7 +158,7 @@ export class AnatomyRenderer {
   private oy = 0;
   private w = 0;
   private h = 0;
-  private compactReadouts = false;
+  private readoutLayout: TractReadoutLayout = { compact: false, largeType: true };
   private sparkSeed = 1;
   private geo: Profile | null = null;
   private echoes: Echo[] = [];
@@ -165,13 +174,14 @@ export class AnatomyRenderer {
   }
 
   /** size in CSS px */
-  resize(w: number, h: number, compactReadouts: boolean): void {
+  resize(w: number, h: number, readoutLayout: TractReadoutLayout): void {
     this.w = w;
     this.h = h;
-    this.compactReadouts = compactReadouts;
-    const padX = 12, padT = 10, padB = 8;
-    const width = tractDrawingWidth(w, compactReadouts) - 2 * padX;
-    this.scale = Math.max(1, Math.min(width / (HEAD.x1 - HEAD.x0), (h - padT - padB) / (HEAD.y1 - HEAD.y0)));
+    this.readoutLayout = readoutLayout;
+    const { horizontal: padX, top: padT, bottom: padB } = HEAD_PADDING;
+    const drawingWidth = tractDrawingWidth(w, readoutLayout.compact);
+    const width = drawingWidth - 2 * padX;
+    this.scale = sideViewPixelsPerCentimetre(drawingWidth, h);
     this.ox = padX + (width - (HEAD.x1 - HEAD.x0) * this.scale) / 2 - HEAD.x0 * this.scale;
     this.oy = padT + Math.max(0, (h - padT - padB - (HEAD.y1 - HEAD.y0) * this.scale) / 2) + HEAD.y1 * this.scale;
     for (const p of this.particles) p.px = NaN;
@@ -472,6 +482,6 @@ export class AnatomyRenderer {
   }
 
   private drawReadouts(ctx: CanvasRenderingContext2D, formants: number[], info: string[], slots: Slot[]): void {
-    drawReadouts(ctx, this.w, this.h, this.compactReadouts, formants, info, slots);
+    drawReadouts(ctx, this.w, this.h, this.readoutLayout, formants, info, slots);
   }
 }

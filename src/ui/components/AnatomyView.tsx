@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { recording } from "../../song/record.ts";
 import { AnatomyRenderer, type FaceView, type HandleId, type Slot } from "../render/anatomy.ts";
-import { compactTractReadouts } from "../render/readouts.ts";
+import { tractReadoutLayout } from "../render/readouts.ts";
 import { Glow } from "../render/vector.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { sameBody } from "../body.ts";
@@ -82,7 +82,7 @@ export function AnatomyView(props: { slots?: SlotsFn; info?: InfoFn; showFormant
       h = b.height;
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
-      r.resize(w, h, compactTractReadouts(wrap));
+      r.resize(w, h, tractReadoutLayout(wrap));
     };
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);

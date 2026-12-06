@@ -301,7 +301,7 @@ function inspect(): Problem[] {
  * text from earlier frames, or erased since, is never inspected.
  */
 function hookCanvasText() {
-  type Item = { text: string; x0: number; y0: number; x1: number; y1: number; size: number };
+  type Item = { text: string; x0: number; y0: number; x1: number; y1: number; size: number; anchorX: number };
   const log = new Map<HTMLCanvasElement, Item[]>();
   (window as unknown as { __canvasText: typeof log }).__canvasText = log;
   // each canvas's backing size when its current frame began: text recorded in a frame drawn before
@@ -342,7 +342,10 @@ function hookCanvasText() {
     const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? "10") * Math.abs(t.d);
     const c = this.canvas as HTMLCanvasElement;
     if (!log.has(c)) log.set(c, []);
-    log.get(c)!.push({ text, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys), size });
+    log.get(c)!.push({
+      text, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys),
+      size, anchorX: t.a * x + t.e,
+    });
   };
 }
 
@@ -530,10 +533,34 @@ async function main() {
     }
     if (modes.includes("play")) {
       await mode("play");
+      const blendAligned = await page.evaluate(() => {
+        const title = document.querySelector(".body-control-heading .screen-title");
+        const male = document.querySelector(".body-pad-horizontal span");
+        return !!title && !!male && getComputedStyle(title).fontSize === "13px"
+          && Math.abs(title.getBoundingClientRect().left - male.getBoundingClientRect().left) < 0.5;
+      });
+      if (!blendAligned) {
+        errors++;
+        console.log(`  ERROR blend-title ${w}x${h}: Blend must use the screen title style and align with Male`);
+      }
       const breathe = page.getByRole("button", { name: /^Breathe$/ });
       await page.keyboard.press("Tab");
       await breathe.focus();
       await check("play, keyboard focus");
+      const labelsAligned = await page.locator(".human-tract .anatomy canvas").evaluate((canvas: HTMLCanvasElement) => {
+        const items = (window as unknown as {
+          __canvasText: Map<HTMLCanvasElement, { text: string; anchorX: number }[]>;
+        }).__canvasText.get(canvas) ?? [];
+        return ["JAW", "LIPS"].every((name) => {
+          const index = items.findIndex((item) => item.text === name);
+          const unit = items[index + 2];
+          return index >= 0 && unit?.text === "CM" && items[index].anchorX === unit.anchorX;
+        });
+      });
+      if (!labelsAligned) {
+        errors++;
+        console.log(`  ERROR tract-readouts ${w}x${h}: Jaw and Lips must align with their units`);
+      }
       await breathe.blur();
     }
     // each tab's main button starts the audio: Play's breathes (then stop breathing). The plugin's

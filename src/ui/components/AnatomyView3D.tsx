@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Anatomy3D } from "../render/anatomy3d.ts";
 import { Petting } from "../render/petting.ts";
-import { compactTractReadouts, drawReadouts, tractDrawingWidth } from "../render/readouts.ts";
+import { drawReadouts, tractDrawingWidth, tractReadoutLayout } from "../render/readouts.ts";
 import { recording } from "../../song/record.ts";
 import { Glow, label } from "../render/vector.ts";
 import { engine } from "../../audio/AudioEngine.ts";
@@ -21,7 +21,7 @@ import { useModel } from "../useModel.ts";
 import { cssScale } from "../useCanvas.ts";
 import { V } from "../colors.ts";
 import { articulatorSlots, tractInfo, type InfoFn, type OverlayFn, type SlotsFn } from "./AnatomyView.tsx";
-import type { ViewFlags } from "../render/anatomy.ts";
+import { sideViewPixelsPerCentimetre, type ViewFlags } from "../render/anatomy.ts";
 import type { HumanArtic } from "../../wasm/engine.ts";
 import type { TelemetryMessage } from "../../worklet/protocol.ts";
 
@@ -121,10 +121,16 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     let posed: VoiceModel | null = null;
     /** the head centre the camera was placed for (a new body moves the view with it) */
     const posedTarget = new THREE.Vector3();
+    const poses = (m: VoiceModel) => {
+      if (feedRef.current) return r.poses(m);
+      // Match the live Side View scale with room for the head to turn in 3D.
+      const scale = Math.min(sideViewPixelsPerCentimetre(drawingWidth, h) * 0.9, drawingWidth / 24, h / 30);
+      return r.poses(m, scale);
+    };
     const home = () => {
       const m = feedRef.current?.model ?? model.current;
-      if (m) {
-        const p = r.poses(m);
+      if (m && drawingWidth > 0 && h > 0) {
+        const p = poses(m);
         moveTo(p.home, p.target, 0.9);
       }
     };
@@ -150,7 +156,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
     canvas.addEventListener("pointerleave", offHead);
 
     let w = 0, h = 0, drawingWidth = 0, dpr = 1;
-    let compactReadouts = false;
+    let readoutLayout = { compact: false, largeType: true };
     const maxDpr = () => Math.min(feedRef.current?.maxDpr ?? 2, window.devicePixelRatio || 1);
     /** a fed head (no settings of its own to keep) goes back to its framing when its pane changes shape */
     let refit = false;
@@ -163,8 +169,8 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
       canvas.width = Math.max(1, Math.round(w * dpr));
       canvas.height = Math.max(1, Math.round(h * dpr));
       gl.setPixelRatio(dpr);
-      compactReadouts = compactTractReadouts(wrap);
-      drawingWidth = readoutsRef.current ? tractDrawingWidth(w, compactReadouts) : w;
+      readoutLayout = tractReadoutLayout(wrap);
+      drawingWidth = readoutsRef.current ? tractDrawingWidth(w, readoutLayout.compact) : w;
       gl.setSize(Math.max(1, drawingWidth), Math.max(1, h), false);
       r.resize(Math.max(1, drawingWidth), Math.max(1, h));
     };
@@ -204,7 +210,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
       const m = feed ? feed.model : model.current;
       if (m && w > 0 && h > 0) {
         if (posed !== m) {
-          const p = r.poses(m);
+          const p = poses(m);
           if (!posed) {
             // open on the 2D view's side view, then turn to show the face
             camera.position.copy(p.side);
@@ -243,7 +249,7 @@ export function AnatomyView3D(props: { slots?: SlotsFn; info?: InfoFn; showForma
         if (readouts) {
           const info = infoRef.current(m, f, tele).map((s) => s.toUpperCase());
           const slots = slotsRef.current(m, a, f, formants, tele);
-          drawReadouts(ctx, w, h, compactReadouts, formantsRef.current ? formants : [], info, slots);
+          drawReadouts(ctx, w, h, readoutLayout, formantsRef.current ? formants : [], info, slots);
         }
         overlayRef.current?.(ctx, r.faceView(m, f, a), m, f, a, { w, h, dt });
         // the hearts start beside the crown on the side the face looks to, and drift that way

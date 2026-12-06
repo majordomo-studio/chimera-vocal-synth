@@ -132,7 +132,7 @@ function BodyControl() {
   return (
     <div className="body-control">
       <div className="body-control-heading">
-        <span>Blend</span>
+        <h2 className="screen-title">Blend</h2>
         <Segmented<BodyName>
           label="Body"
           value={presetOf(body)}

@@ -853,11 +853,13 @@ export class Anatomy3D {
   }
 
   /** the head's centre and camera positions for this body: the turned "home" view and the 2D view's side */
-  poses(model: VoiceModel): { target: THREE.Vector3; home: THREE.Vector3; side: THREE.Vector3 } {
+  poses(model: VoiceModel, pixelsPerCentimetre?: number): { target: THREE.Vector3; home: THREE.Vector3; side: THREE.Vector3 } {
     const r = this.restFor(model);
     const half = Math.tan((this.camera.fov * Math.PI) / 360);
     // fit the head's height (and its width in a narrow screen) at a male's size, so bodies compare
-    const d = 1.1 * Math.max(15.2 / half, 11 / (half * Math.max(0.3, this.camera.aspect)));
+    const d = pixelsPerCentimetre === undefined
+      ? 1.1 * Math.max(15.2 / half, 11 / (half * Math.max(0.3, this.camera.aspect)))
+      : this.h / (2 * half * pixelsPerCentimetre);
     const target = r.center.clone();
     // facing left: the same three-quarter view from the head's other side
     const az = this.facing > 0 ? 0.62 : Math.PI - 0.62, el = 0.2;

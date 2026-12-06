@@ -1099,6 +1099,7 @@ body {
 
 /* Body presets and rectangular blend pad. */
 .body-control {
+  --body-pad-inset: 4px;
   display: grid;
   gap: 6px;
   padding: 9px 12px 8px;
@@ -1119,6 +1120,8 @@ body {
   font-weight: 600;
 }
 
+.body-control-heading .screen-title { margin-inline-start: var(--body-pad-inset); }
+
 .body-pad-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1130,7 +1133,7 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: baseline;
   gap: 4px;
-  padding-inline: 4px;
+  padding-inline: var(--body-pad-inset);
   color: var(--label-quiet);
 }
 
@@ -1140,7 +1143,7 @@ body {
 .body-pad {
   grid-area: 2 / 1;
   min-width: 0;
-  padding: 4px;
+  padding: var(--body-pad-inset);
   cursor: crosshair;
   touch-action: none;
   outline: none;
@@ -1173,7 +1176,7 @@ body {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding-block: 4px;
+  padding-block: var(--body-pad-inset);
   color: var(--label-quiet);
   line-height: 1;
 }
@@ -3650,6 +3653,8 @@ html.in-browser .resize-grip {
 
 /* Keep the tract width consistent as the right column grows on wide screens. */
 @media (min-width: 1430px) {
+  .left.human-tract { --wide-tract-readouts: 1; }
+
   :is(.wall-play, .wall-speak, .wall-sing, .wall-beatbox) {
     --shared-tract-height: clamp(210px, calc(50dvh - 95px), 370px);
     --initial-chart-width: calc((100% - 12px) * 696 / 1396);
