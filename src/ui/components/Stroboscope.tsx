@@ -6,6 +6,8 @@ import { useStore } from "../store.ts";
 import { TEXT, V } from "../colors.ts";
 import { beam, beamPts, label, LABEL_MIN, labelBlock, type Pt, ring, seg } from "../render/vector.ts";
 
+export const VOCAL_FOLD_SLOWDOWN = 100;
+
 /**
  * The vocal folds from above, as through an endoscope, replayed slowly from the phase-locked
  * glottal area trace (two cycles), with the area (white) and flow (amber) waveforms and a playhead.
@@ -18,8 +20,11 @@ export function Stroboscope() {
     const area = tele?.t.glottalArea;
     const flow = tele?.t.glottalFlow;
     const n = area?.length ?? 0;
-    // apparent strobe rate: one simulated cycle per ~0.9 s
-    phase.current = (phase.current + dt / 1.8) % 1;
+    // The phase-locked trace contains two cycles of the measured pitch.
+    const pitch = tele && tele.t.voicing > 0.2 ? tele.t.f0 : 0;
+    if (n > 1 && Number.isFinite(pitch) && pitch > 0) {
+      phase.current = (phase.current + dt * pitch / (2 * VOCAL_FOLD_SLOWDOWN)) % 1;
+    }
     const idx = n ? Math.floor(phase.current * n) % n : 0;
     let maxA = 0.02, minA = Infinity;
     if (area) for (let i = 0; i < n; i++) {
@@ -31,7 +36,7 @@ export function Stroboscope() {
     // endoscope view: anterior at the top
     const R = Math.max(20, Math.min(h * 0.4, w * 0.2));
     const cx = R + 14, cy = h / 2 + 4;
-    ring(ctx, cx, cy, R, V.blue, 1.3);
+    ring(ctx, cx, cy, R, V.blue, 1.5, { hot: true });
     ring(ctx, cx, cy, R + 5, V.blueDim, 0.8, { alpha: 0.8 });
     const len = R * 1.22;
     const open = Math.min(1, a / Math.max(0.12, maxA)) * R * 0.42;

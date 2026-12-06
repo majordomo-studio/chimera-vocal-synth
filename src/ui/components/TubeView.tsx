@@ -66,8 +66,8 @@ export function TubeView() {
     // silhouette and rings
     const top: Pt[] = [[x0, axisY - 3], ...secs.map((q) => [q.x, axisY - q.r] as Pt), [x1, axisY - secs[secs.length - 1].r]];
     const bot: Pt[] = [[x0, axisY + 3], ...secs.map((q) => [q.x, axisY + q.r] as Pt), [x1, axisY + secs[secs.length - 1].r]];
-    beamPts(ctx, top, V.blue, 1.3, { hot: true });
-    beamPts(ctx, bot, V.blue, 1.3, { hot: true });
+    beamPts(ctx, top, V.blue, 1.5, { hot: true });
+    beamPts(ctx, bot, V.blue, 1.5, { hot: true });
     for (const q of secs) {
       const lv = Math.pow(q.lv, 0.85);
       const p = new Path2D();

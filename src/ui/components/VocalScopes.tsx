@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Screen } from "./Screen.tsx";
 import { SpectrumView } from "./SpectrumView.tsx";
-import { Stroboscope } from "./Stroboscope.tsx";
+import { Stroboscope, VOCAL_FOLD_SLOWDOWN } from "./Stroboscope.tsx";
 import { TubeView } from "./TubeView.tsx";
 
 export function VocalScopes({ showsSpectrum = false, controls, measuresHeightOnly = false }: {
@@ -15,7 +15,7 @@ export function VocalScopes({ showsSpectrum = false, controls, measuresHeightOnl
       <Screen watch className="s-tube" title="Tube" sub="Glottis to lips">
         {!measuresHeightOnly && <TubeView />}
       </Screen>
-      <Screen watch className="s-folds" title="Vocal folds" sub="Slowed 100×">
+      <Screen watch className="s-folds" title="Vocal folds" sub={`Slowed ${VOCAL_FOLD_SLOWDOWN}×`}>
         {!measuresHeightOnly && <Stroboscope />}
       </Screen>
       {showsSpectrum && (

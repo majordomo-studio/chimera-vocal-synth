@@ -1343,12 +1343,10 @@ button.primary.large {
 
 .vocal-scopes > .action-bar .chip { background-color: var(--black); }
 
-.vocal-scopes .screen-head,
 .right-play .s-vowels > .screen-head {
   column-gap: 8px;
 }
 
-.vocal-scopes .screen-head :is(.screen-title, .screen-sub),
 .right-play .s-vowels > .screen-head :is(.screen-title, .screen-sub) {
   color: var(--label);
   font: 500 11px ui-monospace, monospace;
