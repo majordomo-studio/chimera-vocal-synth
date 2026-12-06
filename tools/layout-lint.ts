@@ -506,6 +506,28 @@ async function main() {
         }
       }
     }
+    if (modes.includes("beatbox")) {
+      await mode("beatbox");
+      const pattern = page.getByRole("button", { name: /^Pattern:/ });
+      const presets = page.getByRole("group", { name: "Beat presets" });
+      await pattern.click();
+      await presets.getByRole("button", { name: "Four on the floor" }).click();
+      const kick = page.getByRole("gridcell", { name: "Kick, step 5", exact: true });
+      if (await pattern.getAttribute("aria-label") !== "Pattern: Four on the floor"
+          || await kick.getAttribute("aria-pressed") !== "true"
+          || await presets.count() !== 0) {
+        errors++;
+        console.log(`  ERROR beat-preset ${w}x${h}: selecting a preset must update the pattern and close the picker`);
+      }
+      await pattern.press("Enter");
+      await presets.waitFor();
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Escape");
+      if (await presets.count() !== 0 || !await pattern.evaluate((button) => button === document.activeElement)) {
+        errors++;
+        console.log(`  ERROR beat-preset ${w}x${h}: Escape must dismiss the picker and return focus`);
+      }
+    }
     if (modes.includes("play")) {
       await mode("play");
       const breathe = page.getByRole("button", { name: /^Breathe$/ });

@@ -248,7 +248,8 @@ async function run(viewport: { width: number; height: number }, tag: string) {
   // beatbox: preset, play, playhead + level from telemetry, a pad, stop
   await page.getByRole("radio", { name: "Beatbox" }).click();
   await page.waitForTimeout(300);
-  await page.getByRole("combobox", { name: "Pattern" }).selectOption("Breakbeat");
+  await page.getByRole("button", { name: /^Pattern:/ }).click();
+  await page.getByRole("group", { name: "Beat presets" }).getByRole("button", { name: "Breakbeat" }).click();
   await page.getByRole("button", { name: /^Play beat$/ }).click();
   const beatSamples: { step: number; rms: number }[] = [];
   for (let i = 0; i < 8; i++) {

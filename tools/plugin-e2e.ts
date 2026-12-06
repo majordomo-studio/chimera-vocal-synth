@@ -337,7 +337,8 @@ try {
   });
   // Beatbox's main button, and the pattern and tempo it shows (the action bar and the top controls)
   const playButton = page.locator(".right-beatbox .act-primary");
-  const pattern = () => page.getByRole("combobox", { name: "Pattern" }).evaluate((s: HTMLSelectElement) => s.selectedOptions[0]?.textContent ?? "");
+  const patternButton = page.getByRole("button", { name: /^Pattern:/ });
+  const pattern = async () => (await patternButton.textContent()) ?? "";
   // what shows (innerText: not the encoder readout's hidden sizing copies, and styled as on screen)
   const tempoShown = () => page.locator(".voice-controls-beatbox").innerText();
   const beatChip = (name: string) => page.locator(".right-beatbox .action-bar .chip", { hasText: name });
@@ -388,7 +389,8 @@ try {
     const b = (await state()).settings.beat;
     return b.preset === null && b.steps[1]?.id === "tss";
   });
-  await page.getByRole("combobox", { name: "Pattern" }).selectOption("Four on the floor");
+  await patternButton.click();
+  await page.getByRole("group", { name: "Beat presets" }).getByRole("button", { name: "Four on the floor" }).click();
   await until("an example replaces it, with its tempo", async () => {
     const b = (await state()).settings.beat;
     return b.preset === "Four on the floor" && b.bpm === 122;

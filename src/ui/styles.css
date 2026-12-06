@@ -2672,21 +2672,95 @@ input[type="range"]::-moz-range-thumb {
    sequencer's row grows: a row the pads span must not be fr (Chrome then sizes the fr from the
    pads' whole height, and every fr row inflated to a 1148 px page). */
 .right-beatbox {
-  grid-template-columns: minmax(0, 392fr) minmax(0, 292fr);
+  grid-template-columns: minmax(0, 8fr) minmax(0, 5fr);
   grid-template-rows: auto minmax(min-content, 1fr) auto;
   grid-template-areas: "act act" "seq seq" "pads wf";
 }
 
 .right-beatbox > .action-bar {
+  --action-bar-padding: 0;
+  --action-label-size: 11px;
   background: transparent;
-  border-color: transparent;
+  border: 0;
 }
 
-.right-beatbox > .action-bar .menu select {
-  font-size: var(--action-label-size);
-  font-weight: 500;
-  color: var(--label);
+.right-beatbox > .action-bar .act-row { gap: 8px; }
+
+.right-beatbox > .action-bar :is(.act-primary, .chip) {
+  font-family: ui-monospace, monospace;
 }
+
+.right-beatbox > .action-bar .act-primary {
+  gap: 9px;
+  padding-inline: 14px;
+}
+
+.right-beatbox > .action-bar .act-icon { width: 9px; height: 9px; }
+.right-beatbox .act-row > .chip { min-height: 44px; }
+
+.beat-pattern { position: relative; }
+
+.beat-pattern-trigger,
+.beat-pattern-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.beat-pattern-trigger { min-height: 44px; }
+.beat-pattern-trigger[aria-expanded="true"],
+.beat-pattern-option[aria-current="true"] {
+  background: color-mix(in srgb, var(--blue) 18%, var(--black));
+  border-color: var(--blue);
+}
+
+.beat-pattern-chevron {
+  width: 6px;
+  height: 6px;
+  border: solid var(--blue);
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.beat-pattern-trigger[aria-expanded="true"] .beat-pattern-chevron {
+  transform: translateY(2px) rotate(225deg);
+}
+
+.beat-pattern-options {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + 4px) auto auto 0;
+  display: grid;
+  min-width: 200px;
+  padding: 6px;
+  gap: 4px;
+  background: var(--black);
+  border: 1px solid var(--line-strong);
+  text-align: left;
+}
+
+.beat-pattern-option {
+  min-height: 32px;
+  white-space: nowrap;
+}
+
+.beat-pattern-option:hover,
+.beat-pattern-option:focus-visible {
+  background: color-mix(in srgb, var(--blue) 12%, var(--black));
+}
+
+.beat-pattern-check {
+  width: 10px;
+  color: var(--blue);
+}
+
+@media (max-width: 640px) {
+  .beat-pattern-options { inset-inline: auto 0; }
+}
+
+.in-plugin .beat-pattern-trigger { min-height: 34px; }
+.in-plugin .right-beatbox .action-bar { --action-label-size: 11px; }
+.in-plugin .right-beatbox .act-row > .chip { min-height: 34px; }
 
 .s-seq { grid-area: seq; }
 .s-wf { grid-area: wf; }
@@ -2789,23 +2863,23 @@ input[type="range"]::-moz-range-thumb {
 
 /* pads: framed, the symbol large */
 .s-pads .pads {
-  padding: 6px 14px 12px;
+  padding: 6px 10px 12px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-auto-rows: minmax(min-content, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, (100% - 6px) / 2), 1fr));
+  grid-auto-rows: minmax(44px, auto);
   gap: 6px;
 }
 
 .s-pads .pad {
   position: relative;
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: 34px minmax(0, 1fr);
   grid-template-rows: auto auto;
-  column-gap: 14px;
+  gap: 2px 6px;
   align-items: center;
   align-content: center;
-  min-height: 0;
-  padding: 4px 10px;
+  min-height: 44px;
+  padding: 4px 6px;
   background: transparent;
   border: 1px solid var(--frame);
   border-radius: 0;
@@ -2826,6 +2900,8 @@ input[type="range"]::-moz-range-thumb {
 
 .s-pads .pad-sym {
   grid-row: 1 / 3;
+  grid-column: 1;
+  justify-self: center;
   font-size: 19px;
   letter-spacing: 0.02em;
   text-transform: none;
@@ -2836,18 +2912,15 @@ input[type="range"]::-moz-range-thumb {
   text-shadow: 0 0 3px rgba(255, 179, 64, 0.8);
 }
 
-.s-pads .pad-name {
+.s-pads :is(.pad-name, .pad-air) {
+  grid-column: 2;
   font-size: 11px;
-  letter-spacing: 0.08em;
+  letter-spacing: normal;
   text-transform: uppercase;
 }
 
-.s-pads .pad-air {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-dim);
-}
+.s-pads .pad-name { color: var(--label); }
+.s-pads .pad-air { color: var(--text-dim); }
 
 .s-pads .pad-key {
   position: absolute;
@@ -3272,8 +3345,11 @@ html.in-browser .resize-grip {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .in-plugin .s-pads .pad {
-  min-height: 44px;
+  grid-template-columns: 24px minmax(0, 1fr);
+  column-gap: 3px;
+  padding-inline: 4px;
 }
+.in-plugin .s-pads .pad-key { right: 3px; }
 /* each pad's tooltip still says how the sound is made */
 .in-plugin .s-pads .pad-air {
   display: none;

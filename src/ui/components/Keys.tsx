@@ -72,7 +72,7 @@ export function Keys({ keyCount = 25, showLabels = false }: { keyCount?: number;
     const onDown = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement;
-      if (target && target.tagName === "SELECT") return;
+      if (target instanceof Element && target.closest("select, .beat-pattern")) return;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
         if ((target as HTMLInputElement).type !== "range" && (target as HTMLInputElement).type !== "checkbox") return;
       }

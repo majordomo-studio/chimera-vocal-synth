@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 
 /**
  * One screen on the wall: a black panel with a thin frame and a single-stroke title.
@@ -27,7 +27,7 @@ export function Screen(props: { title?: string; sub?: string; lead?: ReactNode; 
 }
 
 /** A framed caps button; `on` lights it and sets aria-pressed (a toggle) unless it's a plain action. */
-export function Chip(props: ButtonHTMLAttributes<HTMLButtonElement> & { on?: boolean; toggle?: boolean; tone?: "slot0" | "slot1" | "slot2" | "slot3" | "amber" }) {
+export function Chip(props: ComponentPropsWithRef<"button"> & { on?: boolean; toggle?: boolean; tone?: "slot0" | "slot1" | "slot2" | "slot3" | "amber" }) {
   const { on, toggle = true, tone, className, children, ...rest } = props;
   return (
     <button type="button" {...rest} className={`chip${on ? " on" : ""}${tone ? " " + tone : ""}${className ? " " + className : ""}`} aria-pressed={toggle ? !!on : undefined}>

@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../store.ts";
 import { engine } from "../../audio/AudioEngine.ts";
 import { inPlugin } from "../../audio/pluginBridge.ts";
 import { BEAT_SOUNDS, BEAT_PRESETS, formatBeat, parseBeat, type Airstream } from "../../wasm/engine.ts";
 import { midiNoteName } from "./Keys.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
-import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { PerformanceEncoderPages } from "./PerformanceControlPanel.tsx";
 import { Spectrogram } from "./Spectrogram.tsx";
@@ -63,7 +62,7 @@ function Pads() {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const t = e.target as HTMLElement;
-      if (t && t.tagName === "SELECT") return;
+      if (t instanceof Element && t.closest("select, .beat-pattern")) return;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA") && (t as HTMLInputElement).type !== "range" && (t as HTMLInputElement).type !== "checkbox") return;
       const i = "1234567890".indexOf(e.key);
       if (i >= 0 && i < BEAT_SOUNDS.length) {
@@ -134,27 +133,97 @@ function Sequencer() {
   );
 }
 
+function BeatPatternPicker() {
+  const preset = useStore((s) => s.beat.preset);
+  const loadPreset = useStore((s) => s.loadBeatPreset);
+  const [open, setOpen] = useState(false);
+  const picker = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const options = useRef<HTMLDivElement>(null);
+  const optionsId = useId();
+  const title = preset ?? "Your beat";
+
+  const closeAndFocus = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+
+  return (
+    <div
+      ref={picker}
+      className="beat-pattern"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (!open) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeAndFocus();
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const items = Array.from(options.current?.querySelectorAll("button") ?? []);
+        const index = items.indexOf(event.target as HTMLButtonElement);
+        const next = event.key === "ArrowDown" ? (index + 1) % items.length
+          : index <= 0 ? items.length - 1 : index - 1;
+        event.preventDefault();
+        event.stopPropagation();
+        items[next]?.focus();
+      }}
+    >
+      <Chip
+        ref={trigger}
+        toggle={false}
+        className="beat-pattern-trigger"
+        aria-label={`Pattern: ${title}`}
+        aria-expanded={open}
+        aria-controls={open ? optionsId : undefined}
+        onClick={() => setOpen(!open)}
+      >
+        <span className="beat-pattern-chevron" aria-hidden="true" />
+        {title}
+      </Chip>
+      {open && (
+        <div ref={options} id={optionsId} className="beat-pattern-options" role="group" aria-label="Beat presets" data-layout="overlay">
+          {BEAT_PRESETS.map(({ name }) => (
+            <Chip key={name} toggle={false} className="beat-pattern-option" aria-current={preset === name || undefined}
+              onClick={() => {
+                loadPreset(name);
+                closeAndFocus();
+              }}>
+              <span className="beat-pattern-check" aria-hidden="true">{preset === name ? "✓" : ""}</span>
+              {name}
+            </Chip>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Beatbox's main button: play or stop the beat; the pattern and the close-mic effect beside it. */
 function BeatActions() {
   const playing = useStore((s) => s.beat.playing);
-  const preset = useStore((s) => s.beat.preset);
   const setPlaying = useStore((s) => s.setBeatPlaying);
   const follow = useStore((s) => s.beat.follow);
   const following = useStore((s) => s.beat.following);
   const setFollow = useStore((s) => s.setBeatFollow);
-  const loadPreset = useStore((s) => s.loadBeatPreset);
   const mic = useStore((s) => s.mic);
   const setMic = useStore((s) => s.setMic);
   const press = () => !following && setPlaying(!playing);
   return (
     <ActionBar label="Beat" onSpace={press}>
       <PrimaryButton label="Play beat" playing={playing} busy={following ? "With host" : null} title={following ? "The host's transport is running the beat" : undefined} onClick={press} />
-      <Menu
-        label="Pattern"
-        value={preset ?? ""}
-        options={[...(preset ? [] : [{ value: "", label: "Your beat", disabled: true }]), ...BEAT_PRESETS.map((p) => ({ value: p.name, label: p.name }))]}
-        onChange={(name) => loadPreset(name)}
-      />
+      <BeatPatternPicker />
       {/* an effect on the sound, not the microphone: "Close mic" read as "shut the mic" */}
       <Chip on={mic} onClick={() => setMic(!mic)} title="Close-mic effect: the bass, presence and squash of a mic held to the lips">
         Mic FX
