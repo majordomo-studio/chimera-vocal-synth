@@ -1463,12 +1463,6 @@ button.primary.large {
   box-shadow: 0 0 10px rgba(255, 179, 64, 0.35);
 }
 
-/* shrinks before the bar wraps (to 120 px), grows to 200 px when there's room */
-.act-slider {
-  flex: 1 1 120px;
-  max-width: 200px;
-}
-
 .act-error {
   margin: 0;
   font-size: 12px;
@@ -3391,7 +3385,7 @@ html.in-browser .resize-grip {
   }
 
   .voice-controls-beatbox .enc-row { grid-template-columns: repeat(3, var(--voice-card-width)); }
-  .voice-controls-speak .enc-row { grid-template-columns: var(--voice-card-width); }
+  .voice-controls-speak .enc-row { grid-template-columns: repeat(2, var(--voice-card-width)); }
 }
 
 .voice-controls .encoder:not(.empty) {

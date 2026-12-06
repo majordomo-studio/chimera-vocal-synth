@@ -5,7 +5,7 @@ import { useSing } from "../singing.ts";
 import { speakText, speakPhrases, stopSpeaking, onPlan, currentPlan, spokenWordNow, speakingNow, useSpeech } from "../speech.ts";
 import { mouthWords } from "../mouthWords.ts";
 import { tokenizeIpa, type Lang } from "../../wasm/engine.ts";
-import { Slider } from "./Controls.tsx";
+import { PerformanceEncoderPages } from "./PerformanceControlPanel.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { ActionBar, PrimaryButton } from "./ActionBar.tsx";
@@ -157,10 +157,23 @@ function Lines() {
   );
 }
 
-function SpeakingRate() {
+export function SpeakControls() {
   const rate = useSpeech((s) => s.rate);
   const edit = useSpeech((s) => s.edit);
-  return <Slider label="Rate" value={rate} min={0.5} max={1.8} onChange={(v) => edit({ rate: v })} format={(v) => `${v.toFixed(2)}×`} />;
+  return (
+    <PerformanceEncoderPages label="Voice" columns={1} pages={[{
+      name: "Speech",
+      encoders: [{
+        label: "Rate",
+        value: rate,
+        min: 0.5,
+        max: 1.8,
+        step: 0.01,
+        onChange: (v) => edit({ rate: Math.round(v * 100) / 100 }),
+        format: (v) => ({ value: `${v.toFixed(2)}×`, unit: "" }),
+      }],
+    }]} />
+  );
 }
 
 export function SpeakRight({ measuresHeightOnly = false }: { measuresHeightOnly?: boolean }) {
@@ -223,7 +236,6 @@ export function SpeakRight({ measuresHeightOnly = false }: { measuresHeightOnly?
         <Screen className="s-say" title="What to say" tools={inPlugin ? undefined : <LangPick value={lang} onChange={pickLang} off={ipa} />}>
           <ActionBar label="Speak" onSpace={measuresHeightOnly ? undefined : press} embedded>
             <PrimaryButton label="Speak" playing={speaking} busy={busy ? "Preparing…" : null} onClick={press} />
-            <div className="act-slider"><SpeakingRate /></div>
             <Chip on={ipa} onClick={() => setIpa(!ipa)}>
               Text is IPA
             </Chip>

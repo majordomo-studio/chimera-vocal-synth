@@ -6,12 +6,12 @@ import { AnatomyView } from "./components/AnatomyView.tsx";
 import { VocalScopes } from "./components/VocalScopes.tsx";
 import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
-import { PerformanceControlPanel, PerformanceEncoderPages } from "./components/PerformanceControlPanel.tsx";
+import { PerformanceControlPanel } from "./components/PerformanceControlPanel.tsx";
 import { PerformanceKeys } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
 import { Segmented, Toggle } from "./components/Controls.tsx";
 import { Chip, Screen } from "./components/Screen.tsx";
-import { SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
+import { SpeakControls, SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
 import { BestiaryRight } from "./components/BestiaryPanel.tsx";
 import { CreatureView } from "./components/CreatureView.tsx";
 import { BeatboxRight, BeatboxTempoControls, BeatOverlay, beatInfo, beatSlots } from "./components/BeatboxPanel.tsx";
@@ -249,7 +249,7 @@ function Wall() {
       <main className="voice-workspace">
         {mode !== "bestiary" && (
           <PerformanceControlPanel mode={mode}>
-            {mode === "play" ? <VoiceControls /> : mode === "speak" ? <PerformanceEncoderPages label="Voice" columns={0} pages={[{ name: "Output", encoders: [] }]} /> : mode === "sing" ? <SongControls /> : <BeatboxTempoControls />}
+            {mode === "play" ? <VoiceControls /> : mode === "speak" ? <SpeakControls /> : mode === "sing" ? <SongControls /> : <BeatboxTempoControls />}
           </PerformanceControlPanel>
         )}
         <div className={`wall wall-${mode}`} ref={wall}>
