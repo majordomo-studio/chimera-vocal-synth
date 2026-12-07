@@ -132,6 +132,10 @@ describe("worklet ordering", () => {
     send({ type: "harmonyNote", contact: 9, f0: 440, expression: NEUTRAL_EXPRESSION });
     block();
     expect(mixing()).toBeGreaterThan(0);
+    send({ type: "harmonyRelease", contact: 9, immediate: true });
+    block();
+    expect(mixing()).toBe(0); // the panic cuts only the extra voice, with no release tail
+    expect(telemetry(h)[9]).toBeCloseTo(1, 1);
     send({ type: "playHarmony", enabled: false });
     block();
     expect(mixing()).toBe(0);
@@ -588,6 +592,48 @@ describe("MIDI ownership", () => {
       f.msg("B", 0x81, 68, 0);
       f.msg("A", 0x8d, 64, 0);
       expect(stops.slice(-2)).toEqual([68, 64]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("All Sounds Off ignores MPE members and retires the matching zone's harmony immediately", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("panic fixture");
+    f.plug("ordinary fixture");
+    const stopped: number[] = [];
+    const harmony: import("../src/ui/midi.ts").MidiHarmonyEvent[] = [];
+    const ready = midi.connectMidi({
+      noteOn: () => {}, noteOff: (note) => stopped.push(note), inputs: () => {},
+      harmonyEnabled: () => true, harmony: (event) => harmony.push(event),
+    });
+    f.grant();
+    await ready;
+    try {
+      f.rpn("panic fixture", 0, 6, 2);
+      f.rpn("panic fixture", 15, 6, 2);
+      f.msg("panic fixture", 0x91, 60, 96);
+      f.msg("panic fixture", 0x92, 60, 96);
+      f.msg("panic fixture", 0x9e, 61, 96);
+      f.msg("ordinary fixture", 0x91, 60, 96); // a co-owner on a different port
+      f.msg("ordinary fixture", 0x93, 62, 96);
+      const extra = harmony[0].contact;
+      expect(harmony[0].type).toBe("strike");
+
+      f.msg("panic fixture", 0xb2, 120, 0); // the extra voice's own channel cannot panic the zone
+      f.msg("panic fixture", 0xb1, 120, 0);
+      expect(harmony).toHaveLength(1);
+      expect(stopped).toEqual([]);
+      f.msg("panic fixture", 0xb0, 120, 0);
+      expect(harmony.at(-1)).toEqual({ type: "release", contact: extra, immediate: true });
+      expect(stopped).toEqual([]);
+      f.msg("panic fixture", 0xbf, 120, 0);
+      expect(stopped).toEqual([61]);
+      f.msg("ordinary fixture", 0xb1, 120, 0);
+      expect(stopped).toEqual([61, 60]);
+      f.msg("ordinary fixture", 0x83, 62, 0);
+      expect(stopped).toEqual([61, 60, 62]);
     } finally {
       midi.disconnectMidi();
     }

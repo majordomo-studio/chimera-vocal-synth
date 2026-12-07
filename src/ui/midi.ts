@@ -208,8 +208,8 @@ function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immedia
 }
 
 /** Force interruption on panic, device removal or a channel changing its role. */
-function retireWhere(match: (owner: Owner) => boolean): void {
-  retainWhere((owner) => !match(owner));
+function retireWhere(match: (owner: Owner) => boolean, immediate?: boolean): void {
+  retainWhere((owner) => !match(owner), undefined, immediate);
 }
 
 function damperDown({ port, channel }: Owner): boolean {
@@ -299,8 +299,9 @@ export function setMidiMpeFallbacksEnabled(enabled: boolean): void {
 function control(port: Port, channel: number, number: number, value: number): void {
   const state = port.channels[channel];
   if (number === 120) {
+    if (manager(port, channel) !== undefined) return; // All Sounds Off is a zone message in MPE.
     const zone = isManager(port, channel);
-    retireWhere((owner) => owner.port === port && (owner.channel === channel || (zone && manager(port, owner.channel) === channel)));
+    retireWhere((owner) => owner.port === port && (owner.channel === channel || (zone && manager(port, owner.channel) === channel)), zone);
   } else if (number === 123) {
     release(port, channel);
   } else if (number === 64) {
