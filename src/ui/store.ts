@@ -10,7 +10,7 @@ import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "..
 import { singNoteOn, singNoteOff, expressSungNote, stopSinging } from "./singing.ts";
 import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 import { stopSpeaking } from "./speech.ts";
-import { connectMidi, discardMidiNotes, disconnectMidi, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus } from "./midi.ts";
+import { connectMidi, discardMidiNotes, disconnectMidi, retireMidiHarmony, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus } from "./midi.ts";
 
 export type Mode = "play" | "speak" | "sing" | "bestiary" | "beatbox";
 
@@ -95,6 +95,11 @@ interface State {
   noteOff: (midi: number, fromMIDI?: boolean) => void;
   midi: { status: MidiStatus; inputs: MidiInputStatus[] };
   setMidi: (on: boolean) => void;
+  mpeHarmony: boolean;
+  mpeHarmonyNote: number | null;
+  mpeHarmonyPreparing: boolean;
+  setMpeHarmony: (enabled: boolean) => void;
+  useLighterMpeHarmonyAudio: () => void;
   setView: (v: Partial<ViewOptions>) => void;
 }
 
@@ -126,9 +131,14 @@ function updateGate(s: { hold: boolean; heldNotes: number[]; mode: Mode; keyCall
 /** Web MIDI and local keys can hold the same pitch. Local keys are neutral while held. */
 const midiExpression = new Map<number, NoteExpression>();
 const localKeys = new Set<number>();
+let currentHarmony: { contact: number; note: number; expression: NoteExpression } | undefined;
 
 function usesWebExpression(mode: Mode): boolean {
   return !inPlugin && (mode === "play" || mode === "sing");
+}
+
+export function mpeHarmonyAtRest(s: Pick<State, "heldNotes" | "hold" | "mpeHarmonyNote">): boolean {
+  return !s.hold && s.heldNotes.length === 0 && s.mpeHarmonyNote === null;
 }
 
 function expressionOf(note: number): NoteExpression {
@@ -140,9 +150,9 @@ function refreshNoteExpression(s: State, note: number): void {
   else if (s.mode === "sing") expressSungNote(note, expressionOf(note));
 }
 
-function pitchPlay(note: number): number {
+function pitchPlay(note: number, snap = false): number {
   const f0 = midiToHz(note);
-  engine.noteExpression(expressionOf(note), f0);
+  engine.noteExpression(expressionOf(note), f0, false, snap);
   return f0;
 }
 
@@ -153,7 +163,11 @@ function sendState(s: State) {
   engine.setSource(s.source);
   engine.setArtic(s.artic, s.tipFree);
   const last = s.heldNotes.at(-1);
-  if (s.mode === "play" && last !== undefined) engine.noteExpression(expressionOf(last), s.source.f0);
+  if (s.mode === "play" && last !== undefined) engine.noteExpression(expressionOf(last), s.source.f0, false, s.mpeHarmony);
+  if (s.mode === "play" && s.mpeHarmony) {
+    engine.setPlayHarmony(true);
+    if (currentHarmony) engine.harmonyNote(currentHarmony.contact, currentHarmony.expression, midiToHz(currentHarmony.note));
+  }
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
     engine.setMic(s.mic);
@@ -218,6 +232,7 @@ export const useStore = create<State>((set, get) => ({
     if (prev === "play") engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
+    if (get().mpeHarmony) engine.setPlayHarmony(m === "play");
     if (prev === "play" && !get().source.voiced) {
       whisperInPlay = true;
       get().setSource({ voiced: true });
@@ -354,6 +369,7 @@ export const useStore = create<State>((set, get) => ({
   },
   setBody: (b) => {
     session++;
+    retireMidiHarmony();
     // the new voice starts without the old one's score: a sung note would hang
     if (get().mode === "sing") {
       stopSinging();
@@ -397,6 +413,7 @@ export const useStore = create<State>((set, get) => ({
     if (!get().started) get().setHold(false);
   },
   noteOn: (midi, velocity = 96, expression) => {
+    const fromSilence = get().heldNotes.length === 0 && !get().hold;
     if (usesWebExpression(get().mode)) {
       const shared = expression === undefined ? midiExpression.has(midi) : localKeys.has(midi);
       if (expression === undefined) localKeys.add(midi);
@@ -427,7 +444,7 @@ export const useStore = create<State>((set, get) => ({
         if (held.length === 1) s.setArtic({ lipAp: -0.25, velum: 0.9 });
         s.setSource({ f0: midiToHz(midi) });
       } else if (s.mode === "play") {
-        const f0 = pitchPlay(midi);
+        const f0 = pitchPlay(midi, s.mpeHarmony && fromSilence);
         set((s) => ({ source: { ...s.source, f0 } }));
       } else s.setSource({ f0: midiToHz(midi) });
       updateGate(get());
@@ -488,9 +505,28 @@ export const useStore = create<State>((set, get) => ({
   },
   setView: (v) => set((s) => ({ view: { ...s.view, ...v } })),
   midi: { status: "off", inputs: [] },
+  mpeHarmony: false,
+  mpeHarmonyNote: null,
+  mpeHarmonyPreparing: false,
+  setMpeHarmony: (enabled) => {
+    const s = get();
+    if (inPlugin || s.mode !== "play" || s.mpeHarmonyPreparing || enabled === s.mpeHarmony) return;
+    if (enabled && !mpeHarmonyAtRest(s)) return; // prepare the second engine without interrupting a note
+    if (!enabled) retireMidiHarmony();
+    set({ mpeHarmony: enabled });
+    engine.setPlayHarmony(enabled);
+    if (enabled) void get().start();
+  },
+  useLighterMpeHarmonyAudio: () => {
+    const s = get();
+    if (s.mode !== "play" || !s.mpeHarmony || s.mpeHarmonyPreparing || !s.overloaded || !mpeHarmonyAtRest(s)) return;
+    set({ mpeHarmonyPreparing: true });
+    void engine.useLighterHarmonyAudio().finally(() => set({ mpeHarmonyPreparing: false }));
+  },
   setMidi: (on) => {
     const noteOff = (n: number) => get().noteOff(n, true);
     if (!on) {
+      retireMidiHarmony();
       disconnectMidi();
       set({ midi: { status: "off", inputs: [] } });
       return;
@@ -510,6 +546,24 @@ export const useStore = create<State>((set, get) => ({
         refreshNoteExpression(get(), n);
       },
       damperEnabled: () => usesWebExpression(get().mode),
+      harmonyEnabled: () => get().mode === "play" && get().mpeHarmony,
+      harmony: (event) => {
+        if (event.type === "strike") {
+          currentHarmony = event;
+          set({ mpeHarmonyNote: event.note });
+          void get().start();
+          engine.harmonyNote(event.contact, event.expression, midiToHz(event.note));
+        } else if (currentHarmony?.contact === event.contact) {
+          if (event.type === "expression") {
+            currentHarmony.expression = event.expression;
+            engine.harmonyNote(event.contact, event.expression);
+          } else {
+            currentHarmony = undefined;
+            set({ mpeHarmonyNote: null });
+            engine.harmonyRelease(event.contact, event.immediate);
+          }
+        }
+      },
       inputs: (inputs) => set({ midi: { status: "on", inputs } }),
     }).catch(() => {
       if (get().midi.status === "connecting") set({ midi: { status: "denied", inputs: [] } });
@@ -520,13 +574,16 @@ export const useStore = create<State>((set, get) => ({
 engine.onStatus(() => useStore.setState({ lightAudio: engine.light, overloaded: engine.overloaded }));
 // the lighter audio is a new engine: the phrase being sung or spoken is gone (the score was the
 // old engine's), and the rest is sent again
-engine.onRebuilt(() => {
-  session++;
-  discardMidiNotes();
-  midiExpression.clear();
-  localKeys.clear();
-  stopSinging();
-  stopSpeaking();
-  useStore.setState({ heldNotes: [] });
-  sendState(useStore.getState());
+engine.onRebuilt((phase) => {
+  if (phase !== "ready") {
+    session++;
+    discardMidiNotes();
+    midiExpression.clear();
+    localKeys.clear();
+    stopSinging();
+    stopSpeaking();
+    useStore.setState({ heldNotes: [] });
+  }
+  if (phase !== "retire") sendState(useStore.getState());
+  if (phase === "ready") engine.flushParameters();
 });

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useStore } from "../store.ts";
+import { mpeHarmonyAtRest, useStore } from "../store.ts";
 import { midiSupported, setMidiMpeFallback, type MidiInputStatus, type MidiMpeFallback } from "../midi.ts";
 import { nearestBody, type BodyMix } from "../body.ts";
 import { ensureDictionary, useSing } from "../singing.ts";
@@ -62,6 +62,13 @@ const MPE_FALLBACKS: { value: MidiMpeFallback; label: string }[] = [
 ];
 
 function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inputs: MidiInputStatus[] }) {
+  const canHarmonize = useStore((s) => s.mode === "play");
+  const harmonize = useStore((s) => s.mpeHarmony);
+  const atRest = useStore(mpeHarmonyAtRest);
+  const preparing = useStore((s) => s.mpeHarmonyPreparing);
+  const canRecover = useStore((s) => s.overloaded && !s.lightAudio);
+  const setHarmonize = useStore((s) => s.setMpeHarmony);
+  const useLighter = useStore((s) => s.useLighterMpeHarmonyAudio);
   return (
     <div id={id} className="mpe-settings" role="group" aria-label="MPE setup" hidden={hidden}>
       <p>Choose a zone if your keyboard does not announce it. Auto uses your keyboard’s settings.</p>
@@ -80,6 +87,17 @@ function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inpu
           );
         })}
       </ul>
+      {canHarmonize && (
+        <div className="mpe-harmony">
+          <Chip className="midi-chip" on={harmonize} disabled={preparing || (!harmonize && !atRest)}
+                title={atRest ? undefined : "Release keys and turn off Breathe to prepare two voices"}
+                onClick={() => setHarmonize(!harmonize)}>Two MPE voices</Chip>
+          {harmonize && canRecover && !preparing && (
+            <Chip className="midi-chip" toggle={false} disabled={!atRest} onClick={useLighter}>Use lighter audio</Chip>
+          )}
+          {preparing && <span role="status">Preparing lighter audio…</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -87,6 +105,7 @@ function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inpu
 export function Keys({ keyCount = 25, showLabels = false }: { keyCount?: number; showLabels?: boolean } = {}) {
   const body = useStore((s) => s.body);
   const held = useStore((s) => s.heldNotes);
+  const harmonyNote = useStore((s) => s.mpeHarmonyNote);
   const noteOn = useStore((s) => s.noteOn);
   const noteOff = useStore((s) => s.noteOff);
   const start = useStore((s) => s.start);
@@ -177,7 +196,7 @@ export function Keys({ keyCount = 25, showLabels = false }: { keyCount?: number;
       <div className="keys" data-layout="layered" aria-label="Keyboard. Computer keys A to semicolon play notes; Z and X change octave.">
         <div className="white-row">
           {whites.map((m) => (
-            <button key={m} className={`key white${held.includes(m) ? " down" : ""}`} onPointerDown={press(m)}
+            <button key={m} className={`key white${held.includes(m) || harmonyNote === m ? " down" : ""}`} onPointerDown={press(m)}
                     aria-label={`Note ${m}`} aria-description={showLabels ? midiNoteName(m) : undefined}>
               {label(m)}
             </button>
@@ -188,7 +207,7 @@ export function Keys({ keyCount = 25, showLabels = false }: { keyCount?: number;
             const b = m + 1;
             const hasBlack = isBlack(b) && i < whites.length - 1;
             return hasBlack ? (
-              <button key={b} className={`key black${held.includes(b) ? " down" : ""}`}
+              <button key={b} className={`key black${held.includes(b) || harmonyNote === b ? " down" : ""}`}
                       style={{ left: `${((i + 1) / whites.length) * 100}%`, width: `${blackWidth}%` }}
                       onPointerDown={press(b)} aria-label={`Note ${b}`}
                       aria-description={showLabels ? midiNoteName(b) : undefined}>

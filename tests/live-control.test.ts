@@ -90,6 +90,64 @@ describe("worklet ordering", () => {
     expect(pressure()).toBeCloseTo(14, 1);
     send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, reset: true });
     expect(pressure()).toBeCloseTo(8, 1);
+
+    send({ type: "playHarmony", enabled: true });
+    const prepared = p as unknown as { harmonyHandle: number; harmonyOutput: Float32Array };
+    const harmony = prepared.harmonyHandle;
+    const harmonyOutput = prepared.harmonyOutput;
+    const telemetry = (handle: number) => new Float64Array(x.memory.buffer, x.engine_telemetry(handle), 16);
+    expect(harmony).not.toBe(h);
+    send({ type: "harmonyNote", contact: 7, f0: 440, expression: { bend: -12, pressure: 0.5, slide: 0.25 } });
+    block();
+    expect(telemetry(harmony)[3]).toBeCloseTo(220, 0); // free voice starts at pitch on the first quantum
+    send({ type: "harmonyNote", contact: 7, expression: { bend: 0, pressure: 0.5, slide: 0.25 } });
+    expect(pressure()).toBeCloseTo(8, 1); // attack and pressure stay on the addressed voice
+    expect(telemetry(h)[3]).toBeCloseTo(220, 0);
+    expect(telemetry(harmony)[3]).toBeCloseTo(440, 0);
+    expect(telemetry(harmony)[5]).toBeCloseTo(11, 1);
+    expect(Math.max(...output.map(Math.abs))).toBeLessThanOrEqual(1);
+    expect(prepared.harmonyOutput).toBe(harmonyOutput); // reuse the mixing view in steady state
+    p.process([], [[new Float32Array(95)]]);
+    expect(prepared.harmonyOutput).toBe(harmonyOutput); // a different quantum still uses the same view
+    x.memory.grow(1);
+    send({ type: "telemetry", enabled: true });
+    const rebasedOutput = prepared.harmonyOutput;
+    expect(rebasedOutput).not.toBe(harmonyOutput);
+    block();
+    expect(prepared.harmonyOutput).toBe(rebasedOutput);
+
+    send({ type: "harmonyNote", contact: 8, f0: 440, expression: NEUTRAL_EXPRESSION });
+    send({ type: "harmonyNote", contact: 7, expression: { bend: 12, pressure: 1, slide: 1 } });
+    send({ type: "harmonyRelease", contact: 7 });
+    expect(pressure()).toBeCloseTo(8, 1);
+    expect(telemetry(harmony)[3]).toBeCloseTo(440, 0);
+    expect(telemetry(harmony)[5]).toBeCloseTo(8, 1);
+    expect(telemetry(harmony)[9]).toBeCloseTo(1, 1);
+    send({ type: "harmonyRelease", contact: 8 });
+    block();
+    const mixing = () => (p as unknown as { harmonyMix: number }).harmonyMix;
+    expect(mixing()).toBeGreaterThan(0.9); // no abrupt change in output gain at key-up
+    for (let i = 0; i < 46; i++) block();
+    expect(mixing()).toBe(0);
+    send({ type: "harmonyNote", contact: 9, f0: 440, expression: NEUTRAL_EXPRESSION });
+    block();
+    expect(mixing()).toBeGreaterThan(0);
+    send({ type: "playHarmony", enabled: false });
+    block();
+    expect(mixing()).toBe(0);
+    const direct = new Ctor!({ processorOptions: { module: wasmModule } });
+    const dormant = new Ctor!({ processorOptions: { module: wasmModule } });
+    dormant.port.onmessage!({ data: { type: "playHarmony", enabled: true } });
+    const pcm = new Float32Array(128), shadow = new Float32Array(128);
+    for (const instance of [direct, dormant]) {
+      instance.port.onmessage!({ data: { type: "source", values: { f0: 220, drift: 0 } } });
+      instance.port.onmessage!({ data: { type: "gate", level: 1 } });
+    }
+    for (let i = 0; i < 24; i++) {
+      direct.process([], [[pcm]]);
+      dormant.process([], [[shadow]]);
+      expect(shadow).toEqual(pcm); // preparing a lane cannot change the single-note PCM
+    }
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
 });
@@ -119,12 +177,13 @@ describe("MIDI ownership", () => {
     const inputs = new Map<string, { id: string; name: string; state: string; onmidimessage: Listener }>();
     const access = { inputs, onstatechange: null as null | (() => void) };
     let resolve!: (a: typeof access) => void;
+    let reject!: (error: Error) => void;
     let requests = 0;
     Object.defineProperty(globalThis.navigator, "requestMIDIAccess", {
       configurable: true,
       value: () => {
         requests++;
-        return new Promise((r) => (resolve = r));
+        return new Promise((r, j) => { resolve = r; reject = j; });
       },
     });
     const plug = (id: string) => inputs.set(id, { id, name: id, state: "connected", onmidimessage: null });
@@ -137,7 +196,7 @@ describe("MIDI ownership", () => {
       msg(id, 0xb0 | ch, 101, 127);
       msg(id, 0xb0 | ch, 100, 127);
     };
-    return { access, plug, msg, rpn, grant: () => resolve(access), requests: () => requests };
+    return { access, plug, msg, rpn, grant: () => resolve(access), deny: () => reject(new Error("denied")), requests: () => requests };
   }
 
   test("one note per pitch across keyboards and channels; unplugging releases; disconnect cancels a pending request", async () => {
@@ -180,6 +239,32 @@ describe("MIDI ownership", () => {
     await pending;
     expect(late).toBeNull();
     expect(g2.access.inputs.get("C")!.onmidimessage).toBeNull();
+  });
+
+  test("a denial from a cancelled connection cannot reject a newer request", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const old = fakeMidi();
+    const inputs: MidiInputStatus[][] = [];
+    const handlers = { noteOn: () => {}, noteOff: () => {}, inputs: (value: MidiInputStatus[]) => inputs.push(value) };
+    const abandoned = midi.connectMidi(handlers);
+    midi.disconnectMidi();
+
+    const newer = fakeMidi();
+    newer.plug("next input");
+    const next = midi.connectMidi(handlers);
+    old.deny();
+    await abandoned;
+    expect(inputs).toEqual([]);
+    newer.grant();
+    await next;
+    expect(inputs.at(-1)?.map(({ id }) => id)).toEqual(["next input"]);
+    midi.disconnectMidi();
+
+    const current = fakeMidi();
+    const denied = midi.connectMidi(handlers);
+    current.deny();
+    await expect(denied).rejects.toThrow("denied");
+    midi.disconnectMidi();
   });
 
   test("a fallback is per input, respects manager damper and yields atomically to the first valid announcement", async () => {
@@ -307,6 +392,96 @@ describe("MIDI ownership", () => {
       f.plug(id);
       f.access.onstatechange!();
       midi.setMidiMpeFallback(id, "auto");
+      midi.disconnectMidi();
+    }
+  });
+
+  test("opt-in harmony tracks exact unison contacts, freezes a sustained finger and retires safely", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("duet");
+    f.plug("ordinary");
+    f.plug("upper duet");
+    let useHarmony = true;
+    const main: unknown[][] = [];
+    const harmony: import("../src/ui/midi.ts").MidiHarmonyEvent[] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, _velocity, expression) => main.push(["on", note, expression]),
+      noteOff: (note) => main.push(["off", note]),
+      expression: (note, expression) => main.push(["expression", note, expression]),
+      harmonyEnabled: () => useHarmony,
+      harmony: (event) => harmony.push(event),
+      damperEnabled: () => true,
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("duet", 0, 6, 3);
+      f.rpn("upper duet", 15, 6, 1);
+      f.msg("duet", 0xe1, 0, 72);
+      f.msg("duet", 0xe2, 0, 56);
+      f.msg("duet", 0xb2, 74, 30);
+      f.msg("duet", 0x91, 60, 96);
+      f.msg("duet", 0x92, 60, 96);
+      const first = harmony[0].contact;
+      expect(main).toEqual([["on", 60, { ...NEUTRAL_EXPRESSION, bend: 6 }]]);
+      expect(harmony).toEqual([{ type: "strike", contact: first, note: 60, expression: { ...NEUTRAL_EXPRESSION, bend: -6 } }]);
+      f.msg("duet", 0xe0, 0, 96);
+      expect(main.at(-1)).toEqual(["expression", 60, { ...NEUTRAL_EXPRESSION, bend: 7 }]);
+      expect(harmony.at(-1)).toEqual({ type: "expression", contact: first, expression: { ...NEUTRAL_EXPRESSION, bend: -5 } });
+      f.msg("duet", 0xd2, 40);
+      f.msg("duet", 0xb2, 74, 62);
+      expect(harmony.at(-1)).toEqual({ type: "expression", contact: first, expression: { bend: -5, pressure: 40 / 127, slide: 32 / 127 } });
+      expect(main.length).toBe(2);
+
+      f.msg("duet", 0x91, 60, 0);
+      expect(main.at(-1)).toEqual(["off", 60]);
+      expect(harmony.at(-1)?.type).toBe("expression");
+      f.msg("duet", 0xb0, 64, 127);
+      f.msg("duet", 0x82, 60, 0);
+      const frozen = harmony.length;
+      f.msg("duet", 0xe2, 0, 72);
+      f.msg("duet", 0xd2, 0);
+      expect(harmony.length).toBe(frozen);
+      f.msg("duet", 0x92, 60, 96);
+      const restrike = harmony.at(-1)!;
+      expect(restrike.contact).not.toBe(first);
+      expect(restrike).toEqual({ type: "strike", contact: restrike.contact, note: 60, expression: { ...NEUTRAL_EXPRESSION, bend: 7 } });
+      f.msg("ordinary", 0x90, 60, 96);
+      expect(main.at(-1)).toEqual(["on", 60, NEUTRAL_EXPRESSION]);
+      f.msg("duet", 0x82, 60, 0);
+      f.msg("duet", 0xb1, 64, 127);
+      f.msg("duet", 0xb0, 64, 0);
+      expect(harmony.at(-1)).toEqual({ type: "release", contact: restrike.contact, immediate: undefined });
+      expect(main.at(-1)).toEqual(["on", 60, NEUTRAL_EXPRESSION]);
+
+      f.msg("duet", 0x91, 61, 96);
+      f.msg("duet", 0x92, 62, 96);
+      const last = harmony.at(-1)!;
+      expect(last.type).toBe("strike");
+      midi.discardMidiNotes();
+      expect(harmony.at(-1)).toEqual({ type: "release", contact: last.contact, immediate: true });
+
+      f.msg("duet", 0x91, 61, 96);
+      f.msg("upper duet", 0x9e, 61, 96);
+      const upper = harmony.at(-1)!;
+      expect(upper.type).toBe("strike");
+      const late = f.access.inputs.get("upper duet")!.onmidimessage!;
+      f.plug("upper duet");
+      f.access.onstatechange!();
+      expect(harmony.at(-1)).toEqual({ type: "release", contact: upper.contact, immediate: undefined });
+      expect(main.at(-1)?.slice(0, 2)).toEqual(["on", 61]);
+      late({ data: Uint8Array.of(0x9e, 61, 96) });
+      expect(harmony.at(-1)?.type).toBe("release");
+      midi.discardMidiNotes();
+
+      useHarmony = false;
+      f.msg("duet", 0x91, 61, 96);
+      f.msg("duet", 0x92, 62, 96);
+      expect(main.slice(-2).map((event) => event.slice(0, 2))).toEqual([["on", 61], ["on", 62]]);
+      expect(harmony.at(-1)?.type).toBe("release");
+    } finally {
       midi.disconnectMidi();
     }
   });

@@ -355,6 +355,12 @@ impl HumanVoice {
         self.apply_source();
     }
 
+    /// Start a free keyboard voice on its target pitch with no glide from its old note.
+    pub(crate) fn snap_pitch(&mut self) {
+        self.f0 = self.source.f0 * self.bend;
+        self.glottis.params.f0 = self.f0;
+    }
+
     /// Add gestures (times on the voice clock).
     pub fn schedule(&mut self, gestures: &[Gesture]) {
         self.score.add_all(gestures);

@@ -9,7 +9,7 @@
 import { writeGestures, writeSteps, fromUtf8, utf8, CONTROL_KEYS } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
 import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
-import type { BodyMix, CreatureTelemetry } from "../wasm/types.ts";
+import type { BodyMix, CreatureTelemetry, HumanArtic, NoteExpression, VoiceSource } from "../wasm/types.ts";
 
 // Minimal AudioWorkletGlobalScope typings
 declare const sampleRate: number;
@@ -26,6 +26,11 @@ const ARTIC_KEYS = CONTROL_KEYS.slice(0, 17);
 const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness"];
 /** gestures taken from one schedule message */
 const MAX_GESTURES = 4000;
+/** Size of each handle's output buffer (`MAX_RENDER` in chimera-wasm). */
+const MAX_RENDER_FRAMES = 4096;
+/** Bring the second voice in promptly and leave time for its breath to decay on release. */
+const HARMONY_ATTACK_SECONDS = 0.018;
+const HARMONY_RELEASE_SECONDS = 0.12;
 
 /** What the engine says about the creature it switched to (crates/chimera-wasm/src/lib.rs). */
 interface CreatureInfo {
@@ -44,6 +49,14 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private blocks = 0;
   private load = 0;
   private creature: CreatureInfo | null = null;
+  private harmonyEnabled = false;
+  private harmonyHandle = 0;
+  private harmonyOutput: Float32Array | undefined;
+  private harmonyContact: number | undefined;
+  private harmonyMix = 0;
+  private harmonyArtic: Partial<HumanArtic> = {};
+  private harmonyTipFree: boolean | undefined;
+  private harmonySource: Partial<VoiceSource> = {};
 
   constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
     super();
@@ -53,6 +66,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       if (this.failed) return;
       try {
         this.handle(e.data);
+        this.bindHarmonyOutput();
       } catch (err) {
         this.fail(err);
       }
@@ -97,8 +111,77 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   }
 
   /** The engine's value area, cleared to NaN ("unchanged"). */
-  private values(): Float64Array {
-    return new Float64Array(this.mem, this.x.engine_values(this.h), 32).fill(NaN);
+  private values(h = this.h): Float64Array {
+    return new Float64Array(this.mem, this.x.engine_values(h), 32).fill(NaN);
+  }
+
+  private setArtic(h: number, values: Partial<HumanArtic>, tipFree?: boolean): void {
+    const v = this.values(h);
+    for (const [k, val] of Object.entries(values)) {
+      const i = ARTIC_KEYS.indexOf(k as never);
+      if (i >= 0 && typeof val === "number") v[i] = val;
+    }
+    this.x.engine_set_artic(h, tipFree === undefined ? 2 : tipFree ? 1 : 0);
+  }
+
+  private setSource(h: number, values: Partial<VoiceSource>): void {
+    const v = this.values(h);
+    for (const [k, val] of Object.entries(values)) {
+      const i = SOURCE_KEYS.indexOf(k);
+      if (i >= 0) v[i] = typeof val === "boolean" ? (val ? 1 : 0) : (val as number);
+    }
+    this.x.engine_set_source(h);
+  }
+
+  private setExpression(h: number, expression: NoteExpression, f0?: number, reset?: boolean): void {
+    if (f0 !== undefined) {
+      this.values(h)[0] = f0;
+      this.x.engine_set_source(h);
+    }
+    this.x.engine_set_note_bend(h, expression.bend);
+    this.x.engine_set_note_expression(h, expression.pressure, expression.slide, reset ? 1 : 0);
+  }
+
+  private prepareHarmony(enabled: boolean): void {
+    this.harmonyEnabled = enabled;
+    if (!enabled) {
+      this.stopHarmony(true);
+      return;
+    }
+    if (this.harmonyHandle) return;
+    const h = this.harmonyHandle = this.x.engine_new(sampleRate);
+    const body = this.body();
+    if (body.female || body.child) this.x.engine_set_body(h, body.female, body.child);
+    this.setArtic(h, this.harmonyArtic, this.harmonyTipFree);
+    this.setSource(h, this.harmonySource);
+  }
+
+  /** Control messages can grow WASM memory. Refresh the view before rendering again. */
+  private bindHarmonyOutput(): void {
+    if (!this.harmonyHandle || this.harmonyOutput?.buffer === this.mem) return;
+    const output = this.x.engine_render(this.harmonyHandle, 0);
+    this.harmonyOutput = new Float32Array(this.mem, output, MAX_RENDER_FRAMES);
+  }
+
+  private stopHarmony(immediate?: boolean): void {
+    if (this.harmonyHandle) this.x.engine_set_gate(this.harmonyHandle, 0);
+    this.harmonyContact = undefined;
+    if (immediate) this.harmonyMix = 0;
+  }
+
+  private applyHarmony(m: Extract<ToWorklet, { type: "harmonyNote" }>): void {
+    if (!this.harmonyEnabled) return;
+    const h = this.harmonyHandle;
+    if (m.f0 === undefined) {
+      if (this.harmonyContact === m.contact) this.setExpression(h, m.expression);
+      return;
+    }
+    const free = this.harmonyContact === undefined;
+    this.harmonyContact = m.contact;
+    if (free) this.x.engine_set_note_expression(h, 0, 0, 1);
+    this.setExpression(h, m.expression, m.f0);
+    if (free) this.x.engine_snap_pitch(h);
+    this.x.engine_set_gate(h, 1);
   }
 
   private handle(m: ToWorklet): void {
@@ -106,33 +189,38 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     switch (m.type) {
       case "body":
         x.engine_set_body(h, m.body.female, m.body.child);
+        if (this.harmonyHandle) {
+          this.stopHarmony(true);
+          x.engine_set_body(this.harmonyHandle, m.body.female, m.body.child);
+        }
         this.postReady();
         break;
       case "artic": {
-        const v = this.values();
-        for (const [k, val] of Object.entries(m.values)) {
-          const i = ARTIC_KEYS.indexOf(k as never);
-          if (i >= 0 && typeof val === "number") v[i] = val;
-        }
-        x.engine_set_artic(h, m.tipFree === undefined ? 2 : m.tipFree ? 1 : 0);
+        this.setArtic(h, m.values, m.tipFree);
+        Object.assign(this.harmonyArtic, m.values);
+        this.harmonyTipFree = m.tipFree ?? this.harmonyTipFree;
+        if (this.harmonyHandle) this.setArtic(this.harmonyHandle, m.values, m.tipFree);
         break;
       }
       case "source": {
-        const v = this.values();
-        for (const [k, val] of Object.entries(m.values)) {
-          const i = SOURCE_KEYS.indexOf(k);
-          if (i >= 0) v[i] = typeof val === "boolean" ? (val ? 1 : 0) : (val as number);
-        }
-        x.engine_set_source(h);
+        this.setSource(h, m.values);
+        const { f0: _pitch, ...authored } = m.values;
+        Object.assign(this.harmonySource, authored);
+        if (this.harmonyHandle) this.setSource(this.harmonyHandle, authored);
         break;
       }
       case "noteExpression":
-        if (m.f0 !== undefined) {
-          this.values()[0] = m.f0;
-          x.engine_set_source(h);
-        }
-        x.engine_set_note_bend(h, m.expression.bend);
-        x.engine_set_note_expression(h, m.expression.pressure, m.expression.slide, m.reset ? 1 : 0);
+        this.setExpression(h, m.expression, m.f0, m.reset);
+        if (m.snap) x.engine_snap_pitch(h);
+        break;
+      case "playHarmony":
+        this.prepareHarmony(m.enabled);
+        break;
+      case "harmonyNote":
+        this.applyHarmony(m);
+        break;
+      case "harmonyRelease":
+        if (this.harmonyContact === m.contact) this.stopHarmony(m.immediate);
         break;
       case "gate":
         x.engine_set_gate(h, m.level);
@@ -163,6 +251,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         x.engine_beat_hit(h);
         break;
       case "creature":
+        this.stopHarmony(true);
         this.creature = m.id === "human" ? (x.engine_set_human(h), null) : this.engineJson<CreatureInfo>("engine_set_creature", { id: m.id, params: m.params ?? {} });
         this.postReady();
         break;
@@ -186,6 +275,20 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     }
   }
 
+  private mixHarmony(out: Float32Array): void {
+    const playing = this.harmonyContact !== undefined;
+    if (!playing && this.harmonyMix === 0) return;
+    const extra = this.harmonyOutput;
+    if (!extra || extra.buffer !== this.mem || out.length > extra.length) return;
+    this.x.engine_render(this.harmonyHandle, out.length);
+    const target = playing ? 1 : 0;
+    const step = 1 / (sampleRate * (playing ? HARMONY_ATTACK_SECONDS : HARMONY_RELEASE_SECONDS));
+    for (let i = 0; i < out.length; i++) {
+      this.harmonyMix += Math.max(-step, Math.min(step, target - this.harmonyMix));
+      out[i] = (out[i] + extra[i] * this.harmonyMix) / (1 + this.harmonyMix);
+    }
+  }
+
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const out = outputs[0];
     if (!out || out.length === 0) return true;
@@ -198,6 +301,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     try {
       const p = this.x.engine_render(this.h, ch0.length);
       ch0.set(new Float32Array(this.mem, p, ch0.length));
+      this.mixHarmony(ch0);
     } catch (err) {
       ch0.fill(0);
       this.fail(err);

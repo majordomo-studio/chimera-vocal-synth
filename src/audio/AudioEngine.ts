@@ -14,6 +14,7 @@ import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource } from "../wasm/types.ts";
 
 type Listener = (t: TelemetryMessage) => void;
+type ReplacementPhase = "retire" | "ready";
 
 const ANALYSER_SIZE = 4096;
 const ANALYSER_SMOOTHING = 0.6;
@@ -63,9 +64,10 @@ export class AudioEngine {
   private loadAt = 0;
   private builtAt = 0;
   private rebuilding = false;
+  private playHarmonyEnabled = false;
   private triedLighter = false;
   private statusListeners = new Set<() => void>();
-  private rebuiltListeners = new Set<() => void>();
+  private rebuiltListeners = new Set<(phase?: ReplacementPhase) => void>();
   private listeners = new Set<Listener>();
   private pendingArtic: Partial<HumanArtic> | null = null;
   private pendingTipFree: boolean | undefined;
@@ -113,7 +115,7 @@ export class AudioEngine {
    * The context, the worklet and the graph, at this rate; they replace the current ones only once
    * built (a failure leaves things as they were).
    */
-  private async build(rate: number): Promise<void> {
+  private async build(rate: number, onReplacement?: (phase: ReplacementPhase) => void): Promise<void> {
     preferPlaybackSession();
     const ctx = new AudioContext({ latencyHint: "interactive", sampleRate: rate });
     // resume now, while the tap that called start() is still the current gesture: iOS Safari
@@ -130,6 +132,7 @@ export class AudioEngine {
       void ctx.close().catch(() => {});
       throw e;
     }
+    onReplacement?.("retire");
     const old = this.ctx;
     // the old engine's last telemetry mustn't read as the new one's
     if (this.node) this.node.port.onmessage = null;
@@ -183,6 +186,8 @@ export class AudioEngine {
     master.connect(fast);
     master.connect(scope);
     node.port.onmessage = (e: MessageEvent<FromWorklet>) => this.receive(e.data);
+    // Transfer input ownership and the authored controls before the new node can receive a key.
+    onReplacement?.("ready");
     // a rebuild comes from no gesture, and a browser may hold the new context until there is one
     // (its resume() then doesn't settle until then): the next tap or key resumes it, and nothing
     // waits on it for long, so the rebuild still finishes (the state is sent, the old song stops)
@@ -195,8 +200,8 @@ export class AudioEngine {
   /**
    * Whether the audio thread keeps up, from the worklet's load (render time over the block's
    * time). Averaged over ~2 s, past the start's warm-up: over 90 %, the device can't keep up,
-   * and the voice breaks up or goes silent. At 48 kHz it then rebuilds at 32 kHz, once; at 32 kHz
-   * it says so. A fast device never comes near (about 30-40 %), so its sound doesn't change.
+   * and the voice breaks up or goes silent. At 48 kHz it then rebuilds at 32 kHz, once. Play
+   * with two voices waits for the player to choose lighter audio between phrases.
    */
   private watchLoad(load: number): void {
     this.load = load;
@@ -206,7 +211,7 @@ export class AudioEngine {
     this.loadAt = t;
     if (t - this.builtAt < WARM_UP_MS || this.rebuilding) return;
     this.slowLoad += ((Math.min(MOST, load) - this.slowLoad) * dt) / AVERAGE_S;
-    if (this.slowLoad > OVERLOADED && this.sampleRate > LIGHT_RATE && !this.triedLighter) void this.rebuildLighter();
+    if (this.slowLoad > OVERLOADED && this.sampleRate > LIGHT_RATE && !this.triedLighter && !this.playHarmonyEnabled) void this.rebuildLighter();
     else if (this.slowLoad > OVERLOADED) this.setOverloaded(true);
     else if (this.slowLoad < KEEPING_UP) this.setOverloaded(false);
   }
@@ -218,23 +223,27 @@ export class AudioEngine {
   }
 
   /** The lighter rate for a device that can't keep up: ~40 % less work, output up to 16 kHz. */
-  private async rebuildLighter(): Promise<void> {
+  private async rebuildLighter(playHarmony = false): Promise<boolean> {
     this.rebuilding = this.triedLighter = true;
     const load = this.load;
     try {
-      await this.build(LIGHT_RATE);
+      await this.build(LIGHT_RATE, playHarmony ? (phase) => {
+        for (const listener of this.rebuiltListeners) listener(phase);
+      } : undefined);
     } catch (e) {
       // the full-rate voice goes on (and says it can't keep up)
       console.error("audio: couldn't rebuild at the lighter rate:", e);
-      return;
+      return false;
     } finally {
       this.rebuilding = false;
     }
     console.warn(`audio: this device can't keep up at ${FULL_RATE} Hz (engine load ${Math.round(load * 100)} %): running at ${this.sampleRate} Hz`);
     this.light = true;
+    if (playHarmony) this.overloaded = false;
     for (const l of this.statusListeners) l();
     // the new engine starts from scratch: what it plays is sent again
-    for (const l of this.rebuiltListeners) l();
+    if (!playHarmony) for (const l of this.rebuiltListeners) l();
+    return true;
   }
 
   /** Called when `light` or `overloaded` changes. */
@@ -244,7 +253,7 @@ export class AudioEngine {
   }
 
   /** Called after the audio was rebuilt lighter, with a fresh engine that knows nothing yet. */
-  onRebuilt(l: () => void): () => void {
+  onRebuilt(l: (phase?: ReplacementPhase) => void): () => void {
     this.rebuiltListeners.add(l);
     return () => this.rebuiltListeners.delete(l);
   }
@@ -455,10 +464,35 @@ export class AudioEngine {
 
   /** A Play strike moves base pitch and bend in one quantum. Older dial pitch must not
    * overwrite it in the next panel flush. A Sing bend sits above the score's pitch. */
-  noteExpression(expression: NoteExpression = NEUTRAL_EXPRESSION, f0?: number, reset = false): void {
+  noteExpression(expression: NoteExpression = NEUTRAL_EXPRESSION, f0?: number, reset = false, snap = false): void {
     if (inPlugin) return;
     if (f0 !== undefined && this.pendingSource) delete this.pendingSource.f0;
-    this.send({ type: "noteExpression", expression, f0, reset });
+    this.send({ type: "noteExpression", expression, f0, reset, snap });
+  }
+
+  setPlayHarmony(enabled: boolean): void {
+    if (inPlugin) return;
+    if (enabled) this.flushParameters();
+    else if (this.playHarmonyEnabled) {
+      // Reassess the single voice without a load history that includes the second.
+      this.slowLoad = 0;
+      this.loadAt = performance.now();
+    }
+    this.playHarmonyEnabled = enabled;
+    this.send({ type: "playHarmony", enabled });
+  }
+
+  useLighterHarmonyAudio(): Promise<boolean> {
+    if (!this.playHarmonyEnabled || this.rebuilding || this.sampleRate <= LIGHT_RATE) return Promise.resolve(false);
+    return this.rebuildLighter(true);
+  }
+
+  harmonyNote(contact: number, expression: NoteExpression, f0?: number): void {
+    if (!inPlugin) this.send({ type: "harmonyNote", contact, expression, f0 });
+  }
+
+  harmonyRelease(contact: number, immediate?: boolean): void {
+    if (!inPlugin) this.send({ type: "harmonyRelease", contact, immediate });
   }
 
   gate(level: number): void {
@@ -479,24 +513,28 @@ export class AudioEngine {
     this.scheduleFlush();
   }
 
+  flushParameters(): void {
+    if (this.pendingArtic || this.pendingTipFree !== undefined) {
+      this.send({ type: "artic", values: this.pendingArtic ?? {}, tipFree: this.pendingTipFree });
+      this.pendingArtic = null;
+      this.pendingTipFree = undefined;
+    }
+    if (this.pendingSource) {
+      this.send({ type: "source", values: this.pendingSource });
+      this.pendingSource = null;
+    }
+    if (this.pendingCParams) {
+      this.send({ type: "cparams", values: this.pendingCParams });
+      this.pendingCParams = null;
+    }
+  }
+
   private scheduleFlush(): void {
     if (this.flushScheduled) return;
     this.flushScheduled = true;
     const flush = () => {
       this.flushScheduled = false;
-      if (this.pendingArtic || this.pendingTipFree !== undefined) {
-        this.send({ type: "artic", values: this.pendingArtic ?? {}, tipFree: this.pendingTipFree });
-        this.pendingArtic = null;
-        this.pendingTipFree = undefined;
-      }
-      if (this.pendingSource) {
-        this.send({ type: "source", values: this.pendingSource });
-        this.pendingSource = null;
-      }
-      if (this.pendingCParams) {
-        this.send({ type: "cparams", values: this.pendingCParams });
-        this.pendingCParams = null;
-      }
+      this.flushParameters();
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush);
     else setTimeout(flush, 16);

@@ -38,6 +38,10 @@ for tests and the `chimera` CLI.
   for the current page, including if it reconnects. The fallback uses one manager and 15
   members with standard bend ranges of ±2 and ±48 semitones respectively. The keyboard can
   set different ranges via MIDI. If it announces its zone, that configuration takes over.
+  In Play, **Two MPE voices** lets two fingers bend, press, and slide independently. The
+  second voice holds its finger through pedal sustain. Further keys play on the first voice
+  with Play’s usual last-note priority. If playback exceeds the device’s capacity, choose
+  **Use lighter audio** between phrases to restart the graph at 32 kHz.
 - **Speak**: English text (CMUdict with a letter-to-sound fallback), Turkish or Finnish text
   (EN/TR/FI) or IPA, turned into gestures and prosody, with the gestural score and a consonant chart on screen.
   In IPA mode a notice under the box lists the symbols and marks the voice doesn't say

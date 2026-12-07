@@ -414,6 +414,14 @@ pub unsafe extern "C" fn engine_set_note_bend(h: *mut Handle, semitones: f64) {
     }
 }
 
+/// Start a free human voice at its current pitch and bend.
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_snap_pitch(h: *mut Handle) {
+    handle!(h).engine.snap_pitch();
+}
+
 /// # Safety
 /// `h` must be a live handle.
 #[unsafe(no_mangle)]
