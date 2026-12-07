@@ -53,6 +53,9 @@ for tests and the `chimera` CLI.
   with EN/TR/FI: Latin script can't tell them apart), Korean (Hangul: one block per note, with Korean sound
   rules), Japanese (kana, one mora per note) or Russian; each language is a front end
   ([docs/language-front-ends.md](docs/language-front-ends.md)).
+  Sing has its own **Two MPE voices** switch. A second contact within 50 ms joins the first
+  syllable’s vowel with independent bend, pressure, and slide. The first voice shapes the
+  consonants, and the coda follows the last release. Later strikes continue the lyrics.
 - **Beatbox**: pads and a step sequencer, every drum an articulatory gesture.
 - **Bestiary**: songbird (two-voice syrinx), seal, alligator and elephant.
 - **Duet** (`?show=<id>`): two 3D heads replay a pre-rendered song.

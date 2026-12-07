@@ -53,6 +53,10 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private harmonyHandle = 0;
   private harmonyOutput: Float32Array | undefined;
   private harmonyContact: number | undefined;
+  private harmonyScoreTag: number | undefined;
+  private harmonyAnchor: { tag: number; frame: number } | undefined;
+  private harmonyStartFrame = 0;
+  private renderedFrames = 0;
   private harmonyMix = 0;
   private harmonyArtic: Partial<HumanArtic> = {};
   private harmonyTipFree: boolean | undefined;
@@ -146,6 +150,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     this.harmonyEnabled = enabled;
     if (!enabled) {
       this.stopHarmony(true);
+      this.harmonyAnchor = undefined;
       return;
     }
     if (this.harmonyHandle) return;
@@ -164,30 +169,50 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   }
 
   private stopHarmony(immediate?: boolean): void {
-    if (this.harmonyHandle) this.x.engine_set_gate(this.harmonyHandle, 0);
+    const h = this.harmonyHandle;
+    if (h) this.x.engine_set_gate(h, 0);
+    if (this.harmonyScoreTag !== undefined) {
+      if (immediate) this.x.engine_stop_speech(h);
+      else {
+        this.x.engine_release(h, this.harmonyScoreTag);
+        this.x.engine_release(h, this.harmonyScoreTag + 1);
+      }
+    }
+    this.harmonyScoreTag = undefined;
     this.harmonyContact = undefined;
     if (immediate) this.harmonyMix = 0;
   }
 
-  private applyHarmony(m: Extract<ToWorklet, { type: "harmonyNote" }>): void {
+  private applyHarmony(m: Extract<ToWorklet, { type: "harmonyNote" | "singHarmonyNote" }>): void {
     if (!this.harmonyEnabled) return;
     const h = this.harmonyHandle;
     if (m.f0 === undefined) {
       if (this.harmonyContact === m.contact) this.setExpression(h, m.expression);
       return;
     }
+    const anchor = this.harmonyAnchor;
+    if (m.type === "singHarmonyNote" && anchor?.tag !== m.anchorTag) return;
     const free = this.harmonyContact === undefined;
     this.harmonyContact = m.contact;
     if (free) this.x.engine_set_note_expression(h, 0, 0, 1);
     this.setExpression(h, m.expression, m.f0);
     if (free) this.x.engine_snap_pitch(h);
-    this.x.engine_set_gate(h, 1);
+    if (m.type === "singHarmonyNote" && anchor) {
+      this.x.engine_set_gate(h, 0);
+      const n = writeGestures(this.mem, this.x.engine_records(h), m.gestures, MAX_GESTURES);
+      // A contact arriving after the onset joins the nucleus now without replaying the lead-in.
+      this.harmonyStartFrame = Math.max(this.renderedFrames, anchor.frame);
+      const lead = (this.harmonyStartFrame - this.renderedFrames) / sampleRate - m.nucleus;
+      this.x.engine_schedule(h, n, lead, 1);
+      this.harmonyScoreTag = m.tag;
+    } else this.x.engine_set_gate(h, 1);
   }
 
   private handle(m: ToWorklet): void {
     const x = this.x, h = this.h;
     switch (m.type) {
       case "body":
+        this.harmonyAnchor = undefined;
         x.engine_set_body(h, m.body.female, m.body.child);
         if (this.harmonyHandle) {
           this.stopHarmony(true);
@@ -213,10 +238,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         this.setExpression(h, m.expression, m.f0, m.reset);
         if (m.snap) x.engine_snap_pitch(h);
         break;
-      case "playHarmony":
+      case "prepareHarmony":
         this.prepareHarmony(m.enabled);
         break;
       case "harmonyNote":
+      case "singHarmonyNote":
         this.applyHarmony(m);
         break;
       case "harmonyRelease":
@@ -231,12 +257,16 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "schedule": {
         // planning happened on the main thread; the engine shifts the gestures onto its clock
         const n = writeGestures(this.mem, x.engine_records(h), m.gestures, MAX_GESTURES);
-        const off = x.engine_schedule(h, n, m.lead ?? 0.03, m.replace ? 1 : 0);
+        const lead = m.lead ?? 0.03;
+        const off = x.engine_schedule(h, n, lead, m.replace ? 1 : 0);
+        const anchor = m.harmonyAnchor;
+        this.harmonyAnchor = anchor ? { tag: anchor.tag, frame: this.renderedFrames + Math.ceil((lead + anchor.nucleus) * sampleRate) } : undefined;
         if (m.segments.length) this.post({ type: "planned", id: m.id, t0: off, end: m.end + off, segments: m.segments.map((s) => ({ ...s, t0: s.t0 + off, t1: s.t1 + off })) });
         break;
       }
       case "stopSpeech":
         x.engine_stop_speech(h);
+        this.harmonyAnchor = undefined;
         break;
       case "release":
         x.engine_release(h, m.tag);
@@ -280,11 +310,13 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     if (!playing && this.harmonyMix === 0) return;
     const extra = this.harmonyOutput;
     if (!extra || extra.buffer !== this.mem || out.length > extra.length) return;
+    const start = this.harmonyScoreTag === undefined ? 0 : Math.max(0, this.harmonyStartFrame - this.renderedFrames);
     this.x.engine_render(this.harmonyHandle, out.length);
-    const target = playing ? 1 : 0;
     const step = 1 / (sampleRate * (playing ? HARMONY_ATTACK_SECONDS : HARMONY_RELEASE_SECONDS));
     for (let i = 0; i < out.length; i++) {
+      const target = playing && i >= start ? 1 : 0;
       this.harmonyMix += Math.max(-step, Math.min(step, target - this.harmonyMix));
+      if (this.harmonyMix === 0) continue;
       out[i] = (out[i] + extra[i] * this.harmonyMix) / (1 + this.harmonyMix);
     }
   }
@@ -307,6 +339,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       this.fail(err);
     }
     for (let c = 1; c < out.length; c++) out[c].set(ch0);
+    this.renderedFrames += ch0.length;
     const dt = Date.now() - t0;
     const budget = (ch0.length / sampleRate) * 1000;
     this.load += 0.05 * (dt / budget - this.load);

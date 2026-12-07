@@ -91,7 +91,7 @@ describe("worklet ordering", () => {
     send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, reset: true });
     expect(pressure()).toBeCloseTo(8, 1);
 
-    send({ type: "playHarmony", enabled: true });
+    send({ type: "prepareHarmony", enabled: true });
     const prepared = p as unknown as { harmonyHandle: number; harmonyOutput: Float32Array };
     const harmony = prepared.harmonyHandle;
     const harmonyOutput = prepared.harmonyOutput;
@@ -136,12 +136,12 @@ describe("worklet ordering", () => {
     block();
     expect(mixing()).toBe(0); // the panic cuts only the extra voice, with no release tail
     expect(telemetry(h)[9]).toBeCloseTo(1, 1);
-    send({ type: "playHarmony", enabled: false });
+    send({ type: "prepareHarmony", enabled: false });
     block();
     expect(mixing()).toBe(0);
     const direct = new Ctor!({ processorOptions: { module: wasmModule } });
     const dormant = new Ctor!({ processorOptions: { module: wasmModule } });
-    dormant.port.onmessage!({ data: { type: "playHarmony", enabled: true } });
+    dormant.port.onmessage!({ data: { type: "prepareHarmony", enabled: true } });
     const pcm = new Float32Array(128), shadow = new Float32Array(128);
     for (const instance of [direct, dormant]) {
       instance.port.onmessage!({ data: { type: "source", values: { f0: 220, drift: 0 } } });
@@ -152,6 +152,62 @@ describe("worklet ordering", () => {
       dormant.process([], [[shadow]]);
       expect(shadow).toEqual(pcm); // preparing a lane cannot change the single-note PCM
     }
+
+    send({ type: "prepareHarmony", enabled: true });
+    send({ type: "gate", level: 0 });
+    const gestures = (tag: number, f0: number) => [
+      { label: "breath", t0: 0.035, t1: 30, rampIn: 0.03, rampOut: 0.07, strength: 1, tag, targets: { breath: 1 } },
+      { label: "pitch", t0: 0.065, t1: 30, rampIn: 0.06, rampOut: 0.06, strength: 6, tag: tag + 1, targets: { f0 } },
+    ];
+    send({ type: "schedule", id: 1000, replace: true, segments: [], end: 30, lead: 0.006,
+      harmonyAnchor: { tag: 70, nucleus: 0.065 }, gestures: gestures(70, 220) });
+    for (let i = 0; i < 18; i++) block(); // second physical contact follows in 48 ms
+    send({ type: "singHarmonyNote", contact: 10, f0: 330, expression: NEUTRAL_EXPRESSION,
+      gestures: gestures(72, 330), tag: 72, anchorTag: 70, nucleus: 0.065 });
+    const phase = p as unknown as { harmonyStartFrame: number; harmonyAnchor: { frame: number } };
+    expect(phase.harmonyStartFrame).toBe(phase.harmonyAnchor.frame);
+    for (let i = 0; i < 90; i++) block();
+    expect(telemetry(h)[3]).toBeCloseTo(220, 0);
+    expect(telemetry(harmony)[3]).toBeCloseTo(330, 0);
+    expect(telemetry(harmony)[9]).toBeGreaterThan(0.8);
+    send({ type: "harmonyNote", contact: 10, expression: { ...NEUTRAL_EXPRESSION, bend: -7 } });
+    send({ type: "noteExpression", expression: { ...NEUTRAL_EXPRESSION, bend: 7 } });
+    for (let i = 0; i < 95; i++) block();
+    expect(telemetry(h)[3]).toBeCloseTo(329.63, 0);
+    expect(telemetry(harmony)[3]).toBeCloseTo(220.25, 0);
+    send({ type: "harmonyRelease", contact: 10 });
+    for (let i = 0; i < 48; i++) block();
+    expect(mixing()).toBe(0);
+    expect(telemetry(h)[9]).toBeGreaterThan(0.8);
+
+    const phrase = (quanta: number[], withHarmony: boolean) => {
+      const voice = new Ctor!({ processorOptions: { module: wasmModule } });
+      const message = (data: unknown) => voice.port.onmessage!({ data });
+      if (withHarmony) message({ type: "prepareHarmony", enabled: true });
+      message({ type: "source", values: { f0: 220, drift: 0 } });
+      message({ type: "gate", level: 1 });
+      const warm = new Float32Array(128);
+      for (let i = 0; i < 42; i++) voice.process([], [[warm]]);
+      message({ type: "schedule", id: 7, replace: true, segments: [], end: 30, lead: 0,
+        harmonyAnchor: { tag: 80, nucleus: 96.25 / 48000 }, gestures: gestures(80, 220) });
+      if (withHarmony) {
+        message({ type: "singHarmonyNote", contact: 16, f0: 330, expression: NEUTRAL_EXPRESSION,
+          gestures: gestures(82, 330), tag: 82, anchorTag: 80, nucleus: 0.065 });
+      }
+      const samples = quanta.flatMap((length) => {
+        const frames = new Float32Array(length);
+        voice.process([], [[frames]]);
+        return Array.from(frames);
+      });
+      return { samples, mix: (voice as unknown as { harmonyMix: number }).harmonyMix };
+    };
+    const wet = phrase([128, 128], true);
+    const dry = phrase([128, 128], false);
+    const splitWet = phrase([35, 57, 39, 125], true);
+    const splitDry = phrase([35, 57, 39, 125], false);
+    expect(wet.samples.findIndex((sample, i) => sample !== dry.samples[i])).toBe(97);
+    expect(splitWet.samples.findIndex((sample, i) => sample !== splitDry.samples[i])).toBe(97);
+    expect(wet.mix).toBe(splitWet.mix);
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
 });
@@ -413,7 +469,7 @@ describe("MIDI ownership", () => {
       noteOn: (note, _velocity, expression) => main.push(["on", note, expression]),
       noteOff: (note) => main.push(["off", note]),
       expression: (note, expression) => main.push(["expression", note, expression]),
-      harmonyEnabled: () => useHarmony,
+      harmonyPolicy: () => useHarmony ? "play" : undefined,
       harmony: (event) => harmony.push(event),
       damperEnabled: () => true,
       inputs: () => {},
@@ -430,7 +486,7 @@ describe("MIDI ownership", () => {
       f.msg("duet", 0x92, 60, 96);
       const first = harmony[0].contact;
       expect(main).toEqual([["on", 60, { ...NEUTRAL_EXPRESSION, bend: 6 }]]);
-      expect(harmony).toEqual([{ type: "strike", contact: first, note: 60, expression: { ...NEUTRAL_EXPRESSION, bend: -6 } }]);
+      expect(harmony).toEqual([{ type: "strike", contact: first, note: 60, velocity: 96, expression: { ...NEUTRAL_EXPRESSION, bend: -6 } }]);
       f.msg("duet", 0xe0, 0, 96);
       expect(main.at(-1)).toEqual(["expression", 60, { ...NEUTRAL_EXPRESSION, bend: 7 }]);
       expect(harmony.at(-1)).toEqual({ type: "expression", contact: first, expression: { ...NEUTRAL_EXPRESSION, bend: -5 } });
@@ -451,7 +507,7 @@ describe("MIDI ownership", () => {
       f.msg("duet", 0x92, 60, 96);
       const restrike = harmony.at(-1)!;
       expect(restrike.contact).not.toBe(first);
-      expect(restrike).toEqual({ type: "strike", contact: restrike.contact, note: 60, expression: { ...NEUTRAL_EXPRESSION, bend: 7 } });
+      expect(restrike).toEqual({ type: "strike", contact: restrike.contact, note: 60, velocity: 96, expression: { ...NEUTRAL_EXPRESSION, bend: 7 } });
       f.msg("ordinary", 0x90, 60, 96);
       expect(main.at(-1)).toEqual(["on", 60, NEUTRAL_EXPRESSION]);
       f.msg("duet", 0x82, 60, 0);
@@ -606,7 +662,7 @@ describe("MIDI ownership", () => {
     const harmony: import("../src/ui/midi.ts").MidiHarmonyEvent[] = [];
     const ready = midi.connectMidi({
       noteOn: () => {}, noteOff: (note) => stopped.push(note), inputs: () => {},
-      harmonyEnabled: () => true, harmony: (event) => harmony.push(event),
+      harmonyPolicy: () => "play", harmony: (event) => harmony.push(event),
     });
     f.grant();
     await ready;

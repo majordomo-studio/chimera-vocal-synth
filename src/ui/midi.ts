@@ -16,16 +16,17 @@ export interface MidiInputStatus {
 }
 
 export type MidiHarmonyEvent =
-  | { type: "strike"; contact: number; note: number; expression: NoteExpression }
+  | { type: "strike"; contact: number; note: number; velocity: number; expression: NoteExpression }
   | { type: "expression"; contact: number; expression: NoteExpression }
   | { type: "release"; contact: number; immediate?: boolean };
 
 export interface MidiHandlers {
-  noteOn: (note: number, velocity: number, expression: NoteExpression) => void;
+  noteOn: (note: number, velocity: number, expression: NoteExpression, time: number) => void;
   noteOff: (note: number) => void;
   expression?: (note: number, values: NoteExpression) => void;
   damperEnabled?: () => boolean;
-  harmonyEnabled?: () => boolean;
+  /** Play may harmonize a held or sustained note. Sing names the physically held lead pitch. */
+  harmonyPolicy?: (time: number) => "play" | number | undefined;
   harmony?: (event: MidiHarmonyEvent) => void;
   /** Connected inputs and their current zone configuration. */
   inputs: (inputs: MidiInputStatus[]) => void;
@@ -63,7 +64,7 @@ interface Owner {
   port: Port;
   channel: number;
   slideOrigin: number;
-  /** The optional independent Play voice follows a single physical strike. */
+  /** The optional independent voice follows a single physical strike. */
   harmonyContact?: number;
   /** Note-level expression captured at physical release while the pedal is down. */
   sustained?: NoteControls;
@@ -154,16 +155,18 @@ function updateExpression(port: Port, channel?: number): void {
   }
 }
 
-function canStartHarmony(port: Port, channel: number): boolean {
-  if (harmonyOwner || !handlers?.harmonyEnabled?.() || manager(port, channel) === undefined) return false;
-  for (const contacts of owners.values()) {
-    if (contacts.some((owner) => manager(owner.port, owner.channel) !== undefined
-      && (owner.port !== port || owner.channel !== channel || owner.sustained !== undefined))) return true;
+function hasHarmonyLead(port: Port, channel: number, lead: "play" | number): boolean {
+  if (manager(port, channel) === undefined) return false;
+  for (const [note, contacts] of owners) {
+    if (lead !== "play" && lead !== note) continue;
+    if (contacts.some((owner) => owner.harmonyContact === undefined && manager(owner.port, owner.channel) !== undefined
+      && (owner.port !== port || owner.channel !== channel || owner.sustained !== undefined)
+      && (lead === "play" || owner === primary(contacts) && owner.sustained === undefined))) return true;
   }
   return false;
 }
 
-function press(port: Port, channel: number, note: number, velocity: number): void {
+function press(port: Port, channel: number, note: number, velocity: number, time: number): void {
   let contacts = owners.get(note);
   if (!contacts) owners.set(note, (contacts = []));
   const previous = primary(contacts);
@@ -176,15 +179,23 @@ function press(port: Port, channel: number, note: number, velocity: number): voi
     contacts.splice(index, 1);
   }
   const owner: Owner = { port, channel, slideOrigin: port.channels[channel].slide };
-  if (replaced?.harmonyContact !== undefined || (!replaced && canStartHarmony(port, channel))) {
+  const priorHarmony = replaced?.harmonyContact;
+  const lead = handlers?.harmonyPolicy?.(time);
+  const starting = !replaced && !harmonyOwner;
+  if (lead !== undefined && (starting || priorHarmony !== undefined)
+    && (priorHarmony !== undefined && lead === "play" || hasHarmonyLead(port, channel, lead))) {
     owner.harmonyContact = ++harmonySerial;
     contacts.push(owner);
     harmonyOwner = { note, owner };
-    handlers?.harmony?.({ type: "strike", contact: owner.harmonyContact, note, expression: expressionOf(owner) });
+    handlers?.harmony?.({ type: "strike", contact: owner.harmonyContact, note, velocity, expression: expressionOf(owner) });
     return;
   }
+  if (priorHarmony !== undefined) {
+    harmonyOwner = undefined;
+    handlers?.harmony?.({ type: "release", contact: priorHarmony });
+  }
   contacts.push(owner);
-  if (!previous || reStrike) handlers?.noteOn(note, velocity, expressionOf(owner));
+  if (!previous || reStrike) handlers?.noteOn(note, velocity, expressionOf(owner), time);
   else if (primary(contacts) === owner) handlers?.expression?.(note, expressionOf(owner));
 }
 
@@ -361,7 +372,10 @@ function receive(port: Port, message: MIDIMessageEvent): void {
     return;
   }
   if (d.length !== 3 || d[2] >= 128) return;
-  if (kind === 0x90 && d[2] > 0) press(port, channel, d[1], d[2]);
+  if (kind === 0x90 && d[2] > 0) {
+    const time = Number.isFinite(message.timeStamp) ? message.timeStamp : performance.now();
+    press(port, channel, d[1], d[2], time);
+  }
   else if (kind === 0x80 || kind === 0x90) release(port, channel, d[1]);
   else if (kind === 0xb0) control(port, channel, d[1], d[2]);
   else if (kind === 0xe0) {
@@ -430,7 +444,7 @@ export function discardMidiNotes(): void {
   owners.clear();
 }
 
-/** End the extra Play voice on a mode, body or audio engine change. */
+/** End the extra voice on a mode, body or audio engine change. */
 export function retireMidiHarmony(): void {
   const extra = harmonyOwner;
   if (extra) retainWhere((owner) => owner !== extra.owner, extra.note, true);

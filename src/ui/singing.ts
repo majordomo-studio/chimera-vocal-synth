@@ -18,6 +18,7 @@ import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../wasm/t
 import { nearestBody, type BodyMix } from "./body.ts";
 import { TUNES } from "../song/tunes.ts";
 import { fitSong, la } from "../song/fit.ts";
+import { retireMidiHarmony, type MidiHarmonyEvent } from "./midi.ts";
 
 /** A note on the piano roll, on the voice clock (s); t1 is null while it is held. */
 export interface RollNote {
@@ -114,6 +115,7 @@ export const useSing = create<SingState>((set, get) => ({
       return;
     }
     stopDemo();
+    chordAnchor = null;
     set({ lyrics: text, syllables: lyricsToSyllables(text, get().lang), cursor: 0 });
     if (hasHan(text) && !zh.loaded) ensureDictionary();
   },
@@ -121,12 +123,14 @@ export const useSing = create<SingState>((set, get) => ({
     const s = get();
     if (lang === s.lang) return;
     stopDemo();
+    chordAnchor = null;
     // the other language's opening words give way to this one's
     const lyrics = s.lyrics === DEFAULT_LYRICS_OF[s.lang] ? DEFAULT_LYRICS_OF[lang] : s.lyrics;
     set({ lang, lyrics, syllables: lyricsToSyllables(lyrics, lang), cursor: 0 });
   },
   setCursor: (i) => {
     const index = Math.max(0, Math.min(i, Math.max(0, get().syllables.length - 1)));
+    chordAnchor = null;
     if (inPlugin) engine.pluginCursor(index);
     else set({ cursor: index });
   },
@@ -197,6 +201,10 @@ interface Sounding {
 }
 
 let sounding: Sounding | null = null;
+const CHORD_WINDOW_MS = 50;
+let chordAnchor: { voice: Sounding; at: number } | null = null;
+let soundingHarmony: { contact: number; anchor: Sounding; note: RollNote } | null = null;
+let pendingCoda: { voice: Sounding; body: BodyMix } | null = null;
 
 /** How a syllable is written at the mouth: a hyphen when its word goes on. */
 const written = (s: Syllable) => s.text + (s.wordEnd ? "" : "-");
@@ -214,12 +222,13 @@ export function sungNow(): { key: unknown; text: string } | null {
     const k = d.times.findIndex(([a, b]) => t >= a && t < b);
     return k < 0 ? null : { key: `${d.id}:${d.parent[k]}`, text: d.shown[k] };
   }
-  return sounding ? { key: sounding, text: written(sounding.syl) } : null;
+  const voice = sounding ?? soundingHarmony?.anchor;
+  return voice ? { key: voice, text: written(voice.syl) } : null;
 }
 
 /** The syllable whose vowel is sounding from the keys now (null when no key sings). */
 export function soundingSyllable(): string | null {
-  return sounding?.syl.text ?? null;
+  return (sounding ?? soundingHarmony?.anchor)?.syl.text ?? null;
 }
 /** keys down, oldest first */
 let keys: number[] = [];
@@ -234,6 +243,14 @@ let exhalesLive = false;
 const breathFor = (velocity: number) => 0.62 + 0.4 * Math.min(1, Math.max(0, velocity / 96)) + 0.12 * Math.max(0, (velocity - 96) / 31);
 
 const now = () => engine.voiceClock() ?? 0;
+
+/** The live plan puts the sustained vowel last. Its final pitch gesture starts at the nucleus. */
+function heldNucleus(gestures: Gesture[], tag: number): number | undefined {
+  for (let i = gestures.length - 1; i >= 0; i--) {
+    const g = gestures[i];
+    if (g.tag === tag + 1 && g.targets.f0 !== undefined) return g.t0;
+  }
+}
 
 function addNote(midi: number, t0: number, text: string, demo = false, t1: number | null = null): RollNote {
   const n: RollNote = { midi, t0, t1, text, demo };
@@ -250,7 +267,7 @@ function parentOf(syls: Syllable[], i: number): Syllable {
   return AH;
 }
 
-function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix, text: string): void {
+function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix, text: string, chordTime?: number): void {
   const t = now();
   const tag = nextTag;
   nextTag += 2;
@@ -258,16 +275,23 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
   if (exhalesLive) for (const t of tails) engine.release(t + 1);
   exhalesLive = false;
   const from = sounding;
+  const legatoFrom = from ?? pendingCoda?.voice;
+  pendingCoda = null;
   if (from) {
     engine.release(from.tag);
     engine.release(from.tag + 1);
     from.note.t1 = t;
   }
-  const gs: Gesture[] = planNoteOn(syl, midi, { body, vibrato: useSing.getState().vibrato, tag, legatoFrom: from ? { syl: from.syl, midi: from.midi } : undefined });
+  const gs: Gesture[] = planNoteOn(syl, midi, {
+    body, vibrato: useSing.getState().vibrato, tag,
+    legatoFrom: legatoFrom ? { syl: legatoFrom.syl, midi: legatoFrom.midi } : undefined,
+  });
   const breath = breathFor(velocity);
   for (const g of gs) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
-  engine.scheduleGestures(gs);
   sounding = { midi, syl, tag, note: addNote(midi, t, text) };
+  const nucleus = chordTime === undefined ? undefined : heldNucleus(gs, tag);
+  chordAnchor = nucleus === undefined || chordTime === undefined ? null : { voice: sounding, at: chordTime };
+  engine.scheduleGestures(gs, undefined, nucleus === undefined ? undefined : { tag, nucleus });
 }
 
 /** The held vowel moves to a new pitch (melisma, or back to a key still down). */
@@ -318,8 +342,9 @@ export function clearPluginNotes(): void {
   pluginNote = -1;
 }
 
-export function singNoteOn(midi: number, velocity: number, body: BodyMix, expression: NoteExpression = NEUTRAL_EXPRESSION): void {
+export function singNoteOn(midi: number, velocity: number, body: BodyMix, expression: NoteExpression = NEUTRAL_EXPRESSION, allowHarmony = false, time?: number): void {
   stopDemo();
+  chordAnchor = null;
   engine.noteExpression(expression);
   keys = keys.filter((k) => k !== midi).concat(midi);
   const st = useSing.getState();
@@ -328,12 +353,48 @@ export function singNoteOn(midi: number, velocity: number, body: BodyMix, expres
   const syl = syls[i];
   if (syl.melisma && sounding) glide(midi, syl.text);
   // a melisma with nothing held: sing its vowel again, without the onset
-  else startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text);
+  else {
+    const chordTime = allowHarmony && !syl.melisma ? (time ?? performance.now()) : undefined;
+    startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text, chordTime);
+  }
   useSing.setState({ cursor: (i + 1) % syls.length });
 }
 
 export function expressSungNote(midi: number, expression: NoteExpression): void {
   if (sounding?.midi === midi) engine.noteExpression(expression);
+}
+
+export function sungHarmonyLead(time: number): number | undefined {
+  if (!chordAnchor || chordAnchor.voice !== sounding) return undefined;
+  const interval = time - chordAnchor.at;
+  return interval >= 0 && interval < CHORD_WINDOW_MS ? sounding.midi : undefined;
+}
+
+export function singHarmonyOn(strike: Extract<MidiHarmonyEvent, { type: "strike" }>, body: BodyMix): boolean {
+  const anchor = chordAnchor?.voice;
+  if (!anchor) return false;
+  const { contact, note: midi, velocity, expression } = strike;
+  const tag = nextTag;
+  nextTag += 2;
+  // The primary voice speaks the consonants. The second joins its vowel on a different pitch.
+  const gestures = planNoteOn({ ...anchor.syl, onset: [] }, midi, { body, vibrato: useSing.getState().vibrato, tag });
+  const nucleus = heldNucleus(gestures, tag);
+  if (nucleus === undefined) return false;
+  const breath = breathFor(velocity);
+  for (const g of gestures) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
+  const time = now();
+  if (soundingHarmony) soundingHarmony.note.t1 = time;
+  soundingHarmony = { contact, anchor, note: addNote(midi, time, anchor.note.text) };
+  engine.singHarmonyNote({ contact, expression, f0: 440 * Math.pow(2, (midi - 69) / 12), gestures, tag, anchorTag: anchor.tag, nucleus });
+  return true;
+}
+
+export function singHarmonyOff(contact: number, immediate?: boolean): void {
+  if (soundingHarmony?.contact !== contact) return;
+  soundingHarmony.note.t1 = now();
+  soundingHarmony = null;
+  if (pendingCoda && !immediate) endCoda(pendingCoda.voice, pendingCoda.body);
+  pendingCoda = null;
 }
 
 export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: number) => NoteExpression): void {
@@ -353,7 +414,15 @@ export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: n
   // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
   const st = useSing.getState();
   if (st.syllables[st.cursor]?.melisma) return;
-  const gs = planNoteOff(s.syl, midi, body);
+  if (soundingHarmony?.anchor === s) {
+    pendingCoda = { voice: s, body };
+    return;
+  }
+  endCoda(s, body);
+}
+
+function endCoda(s: Sounding, body: BodyMix): void {
+  const gs = planNoteOff(s.syl, s.midi, body);
   if (!gs.length) return;
   const tag = nextTag;
   nextTag += 2;
@@ -493,6 +562,9 @@ export function tickSinging(): void {
 
 /** Stop everything sung (leaving Sing mode, changing body): demo, notes and endings. */
 export function stopSinging(): void {
+  if (soundingHarmony) retireMidiHarmony();
+  chordAnchor = null;
+  pendingCoda = null;
   stopDemo();
   engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
   if (sounding) {

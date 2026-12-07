@@ -62,8 +62,10 @@ const MPE_FALLBACKS: { value: MidiMpeFallback; label: string }[] = [
 ];
 
 function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inputs: MidiInputStatus[] }) {
-  const canHarmonize = useStore((s) => s.mode === "play");
-  const harmonize = useStore((s) => s.mpeHarmony);
+  const mode = useStore((s) => s.mode);
+  const harmonize = useStore((s) => s.mode === "play" ? s.mpeHarmony : s.mpeSingHarmony);
+  const ready = useStore((s) => s.started);
+  const singingTune = useSing((s) => mode === "sing" && s.playing !== null);
   const atRest = useStore(mpeHarmonyAtRest);
   const preparing = useStore((s) => s.mpeHarmonyPreparing);
   const canRecover = useStore((s) => s.overloaded && !s.lightAudio);
@@ -87,13 +89,13 @@ function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inpu
           );
         })}
       </ul>
-      {canHarmonize && (
+      {(mode === "play" || mode === "sing") && (
         <div className="mpe-harmony">
-          <Chip className="midi-chip" on={harmonize} disabled={preparing || (!harmonize && !atRest)}
+          <Chip className="midi-chip" on={harmonize} disabled={preparing || (!harmonize && (!atRest || singingTune || (mode === "sing" && !ready)))}
                 title={atRest ? undefined : "Release keys and turn off Breathe to prepare two voices"}
                 onClick={() => setHarmonize(!harmonize)}>Two MPE voices</Chip>
           {harmonize && canRecover && !preparing && (
-            <Chip className="midi-chip" toggle={false} disabled={!atRest} onClick={useLighter}>Use lighter audio</Chip>
+            <Chip className="midi-chip" toggle={false} disabled={!atRest || singingTune} onClick={useLighter}>Use lighter audio</Chip>
           )}
           {preparing && <span role="status">Preparing lighter audio…</span>}
         </div>

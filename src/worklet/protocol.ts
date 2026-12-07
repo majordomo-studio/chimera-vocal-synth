@@ -13,6 +13,10 @@ export interface PhraseMsg {
 }
 
 export type BodyName = "male" | "female" | "child";
+export interface HarmonyAnchor {
+  tag: number;
+  nucleus: number;
+}
 
 export type ToWorklet =
   | { type: "body"; body: BodyMix }
@@ -20,12 +24,15 @@ export type ToWorklet =
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
   | { type: "noteExpression"; expression: NoteExpression; f0?: number; reset?: boolean; snap?: boolean }
-  | { type: "playHarmony"; enabled: boolean }
+  | { type: "prepareHarmony"; enabled: boolean }
   | { type: "harmonyNote"; contact: number; expression: NoteExpression; f0?: number }
+  | { type: "singHarmonyNote"; contact: number; expression: NoteExpression; f0: number; gestures: Gesture[];
+      tag: number; anchorTag: number; nucleus: number }
   | { type: "harmonyRelease"; contact: number; immediate?: boolean }
   | { type: "telemetry"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
-  | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean; lead?: number }
+  | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean;
+      lead?: number; harmonyAnchor?: HarmonyAnchor }
   | { type: "stopSpeech" }
   /** switch the active voice: "human" or a creature id */
   | { type: "creature"; id: string; params?: Record<string, number> }

@@ -8,7 +8,7 @@ import { chimeraModule } from "../wasm/chimera.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
-import type { ToWorklet, FromWorklet, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
+import type { ToWorklet, FromWorklet, HarmonyAnchor, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
 import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource } from "../wasm/types.ts";
@@ -64,7 +64,7 @@ export class AudioEngine {
   private loadAt = 0;
   private builtAt = 0;
   private rebuilding = false;
-  private playHarmonyEnabled = false;
+  private webHarmonyEnabled = false;
   private triedLighter = false;
   private statusListeners = new Set<() => void>();
   private rebuiltListeners = new Set<(phase?: ReplacementPhase) => void>();
@@ -200,8 +200,8 @@ export class AudioEngine {
   /**
    * Whether the audio thread keeps up, from the worklet's load (render time over the block's
    * time). Averaged over ~2 s, past the start's warm-up: over 90 %, the device can't keep up,
-   * and the voice breaks up or goes silent. At 48 kHz it then rebuilds at 32 kHz, once. Play
-   * with two voices waits for the player to choose lighter audio between phrases.
+   * and the voice breaks up or goes silent. At 48 kHz it then rebuilds at 32 kHz, once. Web
+   * harmony waits for the player to choose lighter audio between phrases.
    */
   private watchLoad(load: number): void {
     this.load = load;
@@ -211,7 +211,7 @@ export class AudioEngine {
     this.loadAt = t;
     if (t - this.builtAt < WARM_UP_MS || this.rebuilding) return;
     this.slowLoad += ((Math.min(MOST, load) - this.slowLoad) * dt) / AVERAGE_S;
-    if (this.slowLoad > OVERLOADED && this.sampleRate > LIGHT_RATE && !this.triedLighter && !this.playHarmonyEnabled) void this.rebuildLighter();
+    if (this.slowLoad > OVERLOADED && this.sampleRate > LIGHT_RATE && !this.triedLighter && !this.webHarmonyEnabled) void this.rebuildLighter();
     else if (this.slowLoad > OVERLOADED) this.setOverloaded(true);
     else if (this.slowLoad < KEEPING_UP) this.setOverloaded(false);
   }
@@ -223,11 +223,11 @@ export class AudioEngine {
   }
 
   /** The lighter rate for a device that can't keep up: ~40 % less work, output up to 16 kHz. */
-  private async rebuildLighter(playHarmony = false): Promise<boolean> {
+  private async rebuildLighter(webHarmony = false): Promise<boolean> {
     this.rebuilding = this.triedLighter = true;
     const load = this.load;
     try {
-      await this.build(LIGHT_RATE, playHarmony ? (phase) => {
+      await this.build(LIGHT_RATE, webHarmony ? (phase) => {
         for (const listener of this.rebuiltListeners) listener(phase);
       } : undefined);
     } catch (e) {
@@ -239,10 +239,10 @@ export class AudioEngine {
     }
     console.warn(`audio: this device can't keep up at ${FULL_RATE} Hz (engine load ${Math.round(load * 100)} %): running at ${this.sampleRate} Hz`);
     this.light = true;
-    if (playHarmony) this.overloaded = false;
+    if (webHarmony) this.overloaded = false;
     for (const l of this.statusListeners) l();
     // the new engine starts from scratch: what it plays is sent again
-    if (!playHarmony) for (const l of this.rebuiltListeners) l();
+    if (!webHarmony) for (const l of this.rebuiltListeners) l();
     return true;
   }
 
@@ -445,8 +445,8 @@ export class AudioEngine {
   }
 
   /** Gestures planned on the main thread, times relative to arrival + lead (live playing). */
-  scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006): void {
-    this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead });
+  scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006, harmonyAnchor?: HarmonyAnchor): void {
+    this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead, harmonyAnchor });
   }
 
   beatHit(id: string, note?: number, accent?: number): void {
@@ -470,25 +470,29 @@ export class AudioEngine {
     this.send({ type: "noteExpression", expression, f0, reset, snap });
   }
 
-  setPlayHarmony(enabled: boolean): void {
+  setWebHarmony(enabled: boolean): void {
     if (inPlugin) return;
     if (enabled) this.flushParameters();
-    else if (this.playHarmonyEnabled) {
+    else if (this.webHarmonyEnabled) {
       // Reassess the single voice without a load history that includes the second.
       this.slowLoad = 0;
       this.loadAt = performance.now();
     }
-    this.playHarmonyEnabled = enabled;
-    this.send({ type: "playHarmony", enabled });
+    this.webHarmonyEnabled = enabled;
+    this.send({ type: "prepareHarmony", enabled });
   }
 
   useLighterHarmonyAudio(): Promise<boolean> {
-    if (!this.playHarmonyEnabled || this.rebuilding || this.sampleRate <= LIGHT_RATE) return Promise.resolve(false);
+    if (!this.webHarmonyEnabled || this.rebuilding || this.sampleRate <= LIGHT_RATE) return Promise.resolve(false);
     return this.rebuildLighter(true);
   }
 
   harmonyNote(contact: number, expression: NoteExpression, f0?: number): void {
     if (!inPlugin) this.send({ type: "harmonyNote", contact, expression, f0 });
+  }
+
+  singHarmonyNote(note: Omit<Extract<ToWorklet, { type: "singHarmonyNote" }>, "type">): void {
+    if (!inPlugin) this.send({ type: "singHarmonyNote", ...note });
   }
 
   harmonyRelease(contact: number, immediate?: boolean): void {

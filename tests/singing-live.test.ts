@@ -8,16 +8,19 @@
 import { describe, expect, mock, test } from "bun:test";
 import { initEngine, WasmVoice } from "./harness.ts";
 import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../src/wasm/types.ts";
+import type { ToWorklet } from "../src/worklet/protocol.ts";
 const MALE = { female: 0, child: 0 };
 
 await initEngine();
-const { activation } = await import("../src/wasm/engine.ts");
+const { activation, planNoteOff } = await import("../src/wasm/engine.ts");
 const midiToHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 const FS = 48000;
 let voice = new WasmVoice(FS);
 /** what the worklet answers when a scheduled plan starts (singing.ts registers one at import) */
 let planned: (m: { type: "planned"; id: number; t0: number; end: number }) => void = () => {};
+type SungHarmony = Omit<Extract<ToWorklet, { type: "singHarmonyNote" }>, "type">;
+let sharedSyllables: SungHarmony[] = [];
 const fakeEngine = {
   latest: null,
   voiceClock: () => voice.clock,
@@ -35,6 +38,7 @@ const fakeEngine = {
   },
   release: (tag: number) => voice.release(tag),
   stopSpeech: () => voice.stop(),
+  singHarmonyNote: (note: SungHarmony) => sharedSyllables.push(note),
 };
 let startAudio: () => void = () => {};
 const engineStub = new Proxy(
@@ -81,6 +85,94 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test.each([["cats", "k", "s"], ["land", "l", "n"]])("a chord on %s shares a vowel and ends with one coda", async (word, onset, coda) => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const port = {
+      id: "sing-chord", name: "Sing chord", state: "connected",
+      onmidimessage: null as ((event: { data: Uint8Array; timeStamp: number }) => void) | null,
+    };
+    const previous = Object.getOwnPropertyDescriptor(navigator, "requestMIDIAccess");
+    Object.defineProperty(navigator, "requestMIDIAccess", {
+      configurable: true,
+      value: async () => ({ inputs: new Map([[port.id, port]]), onstatechange: null }),
+    });
+    const state = useStore.getState;
+    let timeStamp = 1000;
+    const send = (...bytes: number[]) => port.onmidimessage?.({ data: Uint8Array.from(bytes), timeStamp });
+    stopSinging();
+    voice = new WasmVoice(FS);
+    sharedSyllables = [];
+    useStore.setState({ started: true, mode: "sing", body: MALE, heldNotes: [], mpeSingHarmony: false });
+    try {
+      useSing.getState().setLyrics(`${word} run now`);
+      useSing.getState().setVibrato(0);
+      const singleCoda = planNoteOff(useSing.getState().syllables[0], 57, MALE).filter((g) => g.label === coda);
+      expect(singleCoda.length).toBeGreaterThan(0);
+      state().setMidi(true);
+      await Promise.resolve();
+      state().setMpeHarmony(true);
+      send(0xb0, 101, 0);
+      send(0xb0, 100, 6);
+      send(0xb0, 6, 2);
+      send(0x91, 57, 96);
+      timeStamp += 48;
+      send(0xe2, 43, 73); // +7 semitones for the second finger
+      send(0x92, 57, 96); // same absolute MIDI pitch, separate contact
+      expect(useSing.getState().cursor).toBe(1);
+      expect(gesturesOf().some((g) => g.label === onset)).toBe(true);
+      expect(sharedSyllables).toHaveLength(1);
+      const joined = sharedSyllables[0];
+      expect(joined.anchorTag).not.toBe(joined.tag);
+      expect(joined.gestures.some((g) => g.label === onset || g.label === coda)).toBe(false);
+      expect(joined.expression.bend).toBeCloseTo(7, 2);
+      run(0.23);
+      send(0x81, 57, 0);
+      expect(gesturesOf().some((g) => g.label === coda)).toBe(false); // keep the coda for the last voice
+      expect(state().mpeHarmonyNote).toBe(57);
+      send(0x82, 57, 0);
+      const renderedCoda = gesturesOf().filter((g) => g.label === coda);
+      expect(renderedCoda).toHaveLength(singleCoda.length);
+      expect(state().mpeHarmonyNote).toBeNull();
+      expect(useSing.getState().cursor).toBe(1);
+      if (word === "land") {
+        const start = voice.clock;
+        const end = Math.max(...renderedCoda.map((g) => g.t1));
+        const { voicing } = run(end - start);
+        expect(voicing.some((value, block) => {
+          const time = start + (block + 1) * 128 / FS;
+          return value > 0.25 && renderedCoda.some((g) => time >= g.t0 + 0.015 && time < g.t1);
+        })).toBe(true);
+      }
+
+      timeStamp = 2000;
+      send(0x91, 60, 96);
+      timeStamp += 65;
+      // Queued hardware messages can reach JavaScript together. Use their input timestamps.
+      send(0x92, 64, 96); // a deliberate later strike advances the phrase on the primary voice
+      expect(sharedSyllables).toHaveLength(1);
+      expect(useSing.getState().cursor).toBe(0);
+
+      send(0x81, 60, 0);
+      send(0x82, 64, 0);
+      send(0xb0, 64, 127);
+      timeStamp = 3000;
+      send(0x91, 57, 96);
+      send(0x81, 57, 0); // audio sustains but the lead is physically up
+      timeStamp += 25;
+      send(0x92, 64, 96);
+      expect(sharedSyllables).toHaveLength(1);
+      expect(useSing.getState().cursor).toBe(2); // the quick new attack still advances the melody
+      send(0x82, 64, 0);
+      send(0xb0, 64, 0);
+    } finally {
+      state().setMidi(false);
+      state().setMpeHarmony(false);
+      stopSinging();
+      if (previous) Object.defineProperty(navigator, "requestMIDIAccess", previous);
+      else Reflect.deleteProperty(navigator, "requestMIDIAccess");
+    }
+  });
+
   test("a held vowel bends without moving the words or starting another syllable", () => {
     stopSinging();
     voice = new WasmVoice(FS);
