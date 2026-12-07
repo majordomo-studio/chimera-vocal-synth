@@ -91,6 +91,86 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test.each(["released vowel", "local key", "other MIDI input", "two released codas", "reconnected input"])("zone panic and an already released coda with %s", async (survivor) => {
+    const { useStore } = await import("../src/ui/store.ts");
+    type Input = { id: string; name: string; state: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null };
+    const port = (id: string): Input => ({ id, name: id, state: "connected", onmidimessage: null });
+    const owner = port("releasing-zone"), other = port("other-zone");
+    const previous = Object.getOwnPropertyDescriptor(navigator, "requestMIDIAccess");
+    Object.defineProperty(navigator, "requestMIDIAccess", {
+      configurable: true,
+      value: async () => ({ inputs: new Map([[owner.id, owner], [other.id, other]]), onstatechange: null }),
+    });
+    const send = (input: Input, ...bytes: number[]) => input.onmidimessage?.({ data: Uint8Array.from(bytes) });
+    const configure = (input: Input) => {
+      send(input, 0xb0, 101, 0);
+      send(input, 0xb0, 100, 6);
+      send(input, 0xb0, 6, 2);
+    };
+    const state = useStore.getState;
+    stopSinging();
+    voice = new WasmVoice(FS);
+    primaryCuts = 0;
+    useStore.setState({ started: true, mode: "sing", body: MALE, hold: false, heldNotes: [], mpeSingHarmony: false });
+    try {
+      useSing.getState().setLyrics("land cats now");
+      state().setMidi(true);
+      await Promise.resolve();
+      configure(owner);
+      configure(other);
+      send(owner, 0x91, 57, 96);
+      run(0.24);
+      send(owner, 0x81, 57, 0);
+      expect(state().heldNotes).toEqual([]);
+      const coda = gesturesOf().filter((g) => g.label === "n");
+      expect(coda.length).toBeGreaterThan(0);
+      run(coda[0].t0 - voice.clock + 0.018);
+      expect(run(128 / FS).rms[0]).toBeGreaterThan(1e-4);
+      send(other, 0xb0, 120, 0); // same manager channel on an independent port
+      send(owner, 0xb1, 120, 0); // member copies do not panic under the browser convention
+      expect(primaryCuts).toBe(0);
+
+      if (survivor === "local key") state().noteOn(57);
+      if (survivor === "other MIDI input") send(other, 0x91, 57, 96);
+      if (survivor === "two released codas") {
+        send(other, 0x91, 57, 96);
+        send(other, 0x81, 57, 0);
+        expect(gesturesOf().some((g) => g.label === "s")).toBe(true);
+        send(other, 0xb0, 120, 0);
+        expect(primaryCuts).toBe(0); // the shared primary still has another zone's coda
+      }
+      if (survivor === "reconnected input") {
+        state().setMidi(false);
+        state().setMidi(true);
+        await Promise.resolve();
+        configure(owner);
+      }
+      const cursor = useSing.getState().cursor;
+      send(owner, 0xb0, 120, 0);
+      expect(useSing.getState().cursor).toBe(cursor);
+      if (survivor === "released vowel") {
+        expect(primaryCuts).toBe(1);
+        expect(gesturesOf()).toEqual([]);
+      } else if (survivor === "two released codas" || survivor === "reconnected input") {
+        expect(primaryCuts).toBe(0);
+        expect(state().heldNotes).toEqual([]);
+        expect(gesturesOf().some((g) => g.label === "n")).toBe(true);
+      } else {
+        expect(primaryCuts).toBe(0);
+        expect(state().heldNotes).toEqual([57]);
+        const audio = run(0.25);
+        expect(median(audio.late(audio.rms))).toBeGreaterThan(1e-4);
+        if (survivor === "local key") state().noteOff(57);
+        else send(other, 0x81, 57, 0);
+      }
+    } finally {
+      state().setMidi(false);
+      stopSinging();
+      if (previous) Object.defineProperty(navigator, "requestMIDIAccess", previous);
+      else Reflect.deleteProperty(navigator, "requestMIDIAccess");
+    }
+  });
+
   test.each(["play", "sing"] as const)("zone All Sounds Off immediately silences the primary in %s", async (mode) => {
     const { useStore } = await import("../src/ui/store.ts");
     const port = {

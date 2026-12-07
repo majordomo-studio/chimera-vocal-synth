@@ -7,6 +7,8 @@ import type { NoteExpression } from "../wasm/types.ts";
 
 export type MidiStatus = "off" | "connecting" | "on" | "unsupported" | "denied";
 export type MidiMpeFallback = "auto" | "lower" | "upper";
+/** Identity of one zone on one connection. Reconnecting creates a new identity. */
+export type MidiZone = symbol;
 
 export interface MidiInputStatus {
   id: string;
@@ -22,9 +24,9 @@ export type MidiHarmonyEvent =
 
 export interface MidiHandlers {
   noteOn: (note: number, velocity: number, expression: NoteExpression, time: number) => void;
-  noteOff: (note: number) => void;
-  /** Primary pitches whose last MIDI owner was retired by a manager's All Sounds Off. */
-  zoneSoundOff?: (notes: readonly number[]) => void;
+  noteOff: (note: number, zone?: MidiZone) => void;
+  /** A zone panic and any primary pitches whose last MIDI owner it retired. */
+  zoneSoundOff?: (notes: readonly number[], zone: MidiZone) => void;
   expression?: (note: number, values: NoteExpression) => void;
   damperEnabled?: () => boolean;
   /** Play may harmonize a held or sustained note. Sing names the physically held lead pitch. */
@@ -50,6 +52,8 @@ interface Channel {
 interface Port {
   input: MIDIInput;
   channels: Channel[];
+  lowerScope: MidiZone;
+  upperScope: MidiZone;
   lower: number;
   upper: number;
   reported: boolean;
@@ -94,6 +98,11 @@ function manager({ lower, upper }: Port, channel: number): number | undefined {
 
 function isManager(port: Port, channel: number): boolean {
   return (channel === 0 && port.lower > 0) || (channel === 15 && port.upper > 0);
+}
+
+function zoneOf(port: Port, channel: number): MidiZone | undefined {
+  const managerChannel = manager(port, channel) ?? (isManager(port, channel) ? channel : undefined);
+  if (managerChannel !== undefined) return managerChannel === 0 ? port.lowerScope : port.upperScope;
 }
 
 /** The same channel may switch between ordinary, member, and manager. */
@@ -202,8 +211,10 @@ function press(port: Port, channel: number, note: number, velocity: number, time
 }
 
 /** Keep one musical note even as the controlling physical contact changes. */
-function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immediate?: boolean): void {
-  const cut = immediate && handlers?.zoneSoundOff;
+function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, reason?: "release" | "harmony-stop" | MidiZone): void {
+  const panicZone = typeof reason === "symbol" ? reason : undefined;
+  const cut = panicZone && handlers?.zoneSoundOff;
+  const immediate = (panicZone !== undefined || reason === "harmony-stop") ? true : undefined;
   const stopped: number[] | undefined = cut ? [] : undefined;
   for (const [note, old] of owners) {
     if (onlyNote !== undefined && note !== onlyNote) continue;
@@ -214,7 +225,7 @@ function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immedia
     else if (kept.length !== old.length) owners.set(note, kept);
     if (previous && !next) {
       if (stopped) stopped.push(note);
-      else handlers?.noteOff(note);
+      else handlers?.noteOff(note, reason === "release" ? zoneOf(previous.port, previous.channel) : undefined);
     } else if (next && next !== previous) handlers?.expression?.(note, expressionOf(next));
     const extra = harmonyOwner;
     if (extra?.note === note && extra.owner.harmonyContact !== undefined && !kept.includes(extra.owner)) {
@@ -222,12 +233,12 @@ function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immedia
       handlers?.harmony?.({ type: "release", contact: extra.owner.harmonyContact, immediate });
     }
   }
-  if (cut && stopped?.length) cut(stopped);
+  if (cut && stopped && panicZone) cut(stopped, panicZone);
 }
 
-/** Force interruption on panic, device removal or a channel changing its role. */
-function retireWhere(match: (owner: Owner) => boolean, immediate?: boolean): void {
-  retainWhere((owner) => !match(owner), undefined, immediate);
+/** Remove matching contacts. A zone panic sends a single batched cutoff to the voice. */
+function retireWhere(match: (owner: Owner) => boolean, reason?: "release" | MidiZone): void {
+  retainWhere((owner) => !match(owner), undefined, reason);
 }
 
 function damperDown({ port, channel }: Owner): boolean {
@@ -241,11 +252,11 @@ function release(port: Port, channel: number, onlyNote?: number): void {
     if (!damperDown(owner)) return false;
     owner.sustained = noteControls(owner);
     return true;
-  }, onlyNote);
+  }, onlyNote, "release");
 }
 
 function releaseDamper(port: Port): void {
-  retireWhere((owner) => owner.port === port && owner.sustained !== undefined && !damperDown(owner));
+  retireWhere((owner) => owner.port === port && owner.sustained !== undefined && !damperDown(owner), "release");
 }
 
 function applyZones(port: Port, lower: number, upper: number, resetManager?: number): void {
@@ -319,7 +330,7 @@ function control(port: Port, channel: number, number: number, value: number): vo
   if (number === 120) {
     if (manager(port, channel) !== undefined) return; // Keep the web instrument's manager panic convention.
     const zone = isManager(port, channel);
-    retireWhere((owner) => owner.port === port && (owner.channel === channel || (zone && manager(port, owner.channel) === channel)), zone);
+    retireWhere((owner) => owner.port === port && (owner.channel === channel || (zone && manager(port, owner.channel) === channel)), zoneOf(port, channel));
   } else if (number === 123) {
     release(port, channel);
   } else if (number === 64) {
@@ -404,7 +415,10 @@ function attach(a: MIDIAccess): void {
   a.inputs.forEach((input) => {
     if (input.state === "disconnected") return;
     if (ports.has(input.id)) return;
-    const port: Port = { input, lower: 0, upper: 0, reported: false, channels: Array.from({ length: 16 }, channelState) };
+    const port: Port = {
+      input, lower: 0, upper: 0, reported: false, channels: Array.from({ length: 16 }, channelState),
+      lowerScope: Symbol("lower MIDI zone"), upperScope: Symbol("upper MIDI zone"),
+    };
     ports.set(input.id, port);
     applyFallback(port);
     input.onmidimessage = (message) => receive(port, message);
@@ -454,5 +468,5 @@ export function discardMidiNotes(): void {
 /** End the extra voice on a mode, body or audio engine change. */
 export function retireMidiHarmony(): void {
   const extra = harmonyOwner;
-  if (extra) retainWhere((owner) => owner !== extra.owner, extra.note, true);
+  if (extra) retainWhere((owner) => owner !== extra.owner, extra.note, "harmony-stop");
 }

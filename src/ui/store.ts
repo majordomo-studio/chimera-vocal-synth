@@ -7,10 +7,10 @@ import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { sungHarmonyLead, singHarmonyOn, singHarmonyOff, singNoteOn, singNoteOff, singNotesSoundOff, expressSungNote, stopSinging, useSing } from "./singing.ts";
+import { sungHarmonyLead, singHarmonyOn, singHarmonyOff, singNoteOn, singNoteOff, singZoneSoundOff, expressSungNote, stopSinging, useSing } from "./singing.ts";
 import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 import { stopSpeaking } from "./speech.ts";
-import { connectMidi, discardMidiNotes, disconnectMidi, retireMidiHarmony, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus } from "./midi.ts";
+import { connectMidi, discardMidiNotes, disconnectMidi, retireMidiHarmony, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus, type MidiZone } from "./midi.ts";
 
 export type Mode = "play" | "speak" | "sing" | "bestiary" | "beatbox";
 
@@ -92,7 +92,7 @@ interface State {
   toggleBreath: () => Promise<void>;
   /** a key went down (velocity 1..127; the on-screen keys send 96) */
   noteOn: (midi: number, velocity?: number, expression?: NoteExpression, time?: number) => void;
-  noteOff: (midi: number, fromMIDI?: boolean) => void;
+  noteOff: (midi: number, fromMIDI?: boolean, zone?: MidiZone) => void;
   midi: { status: MidiStatus; inputs: MidiInputStatus[] };
   setMidi: (on: boolean) => void;
   mpeHarmony: boolean;
@@ -473,7 +473,7 @@ export const useStore = create<State>((set, get) => ({
     }
     sound(s);
   },
-  noteOff: (midi, fromMIDI = false) => {
+  noteOff: (midi, fromMIDI = false, zone) => {
     if (usesWebExpression(get().mode)) {
       if (fromMIDI) midiExpression.delete(midi);
       else localKeys.delete(midi);
@@ -491,7 +491,7 @@ export const useStore = create<State>((set, get) => ({
     }
     const s = get();
     if (s.mode === "sing") {
-      singNoteOff(midi, s.body, expressionOf);
+      singNoteOff(midi, s.body, expressionOf, zone);
       return;
     }
     if (s.mode === "beatbox" && !held.length) s.setArtic({ lipAp: beatReady(s.body).lipAp, velum: NEUTRAL.velum });
@@ -534,7 +534,7 @@ export const useStore = create<State>((set, get) => ({
     void engine.useLighterHarmonyAudio().finally(() => set({ mpeHarmonyPreparing: false }));
   },
   setMidi: (on) => {
-    const noteOff = (n: number) => get().noteOff(n, true);
+    const noteOff = (n: number, zone?: MidiZone) => get().noteOff(n, true, zone);
     if (!on) {
       retireMidiHarmony();
       disconnectMidi();
@@ -550,7 +550,7 @@ export const useStore = create<State>((set, get) => ({
         get().noteOn(n, v, usesWebExpression(get().mode) ? expression : undefined, time);
       },
       noteOff,
-      zoneSoundOff: (notes) => {
+      zoneSoundOff: (notes, zone) => {
         const s = get();
         if (!usesWebExpression(s.mode)) {
           for (const note of notes) noteOff(note);
@@ -562,12 +562,11 @@ export const useStore = create<State>((set, get) => ({
           pressOf.delete(note);
           retired.add(note);
         }
-        if (!retired.size) return;
         const previous = s.heldNotes.at(-1);
-        const heldNotes = s.heldNotes.filter((note) => !retired.has(note));
-        set({ heldNotes });
+        const heldNotes = retired.size ? s.heldNotes.filter((note) => !retired.has(note)) : s.heldNotes;
+        if (retired.size) set({ heldNotes });
         if (s.mode === "sing") {
-          singNotesSoundOff(retired, s.body, expressionOf);
+          singZoneSoundOff(zone, retired, s.body, expressionOf);
         } else if (previous !== undefined && retired.has(previous)) {
           engine.silencePrimary();
           const next = heldNotes.at(-1);

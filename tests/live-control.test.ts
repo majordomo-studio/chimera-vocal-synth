@@ -711,10 +711,10 @@ describe("MIDI ownership", () => {
       f.msg("panic fixture", 0xb0, 120, 0);
       expect(harmony.at(-1)).toEqual({ type: "release", contact: extra, immediate: true });
       expect(stopped).toEqual([]);
-      expect(cut).toEqual([]); // the other input still owns the primary's pitch
+      expect(cut).toEqual([[]]); // panic has a zone identity even with no lost primary pitch
       f.msg("panic fixture", 0xbf, 120, 0);
       expect(stopped).toEqual([]);
-      expect(cut).toEqual([[61, 65]]);
+      expect(cut).toEqual([[], [61, 65]]);
       f.msg("ordinary fixture", 0xb1, 120, 0);
       expect(stopped).toEqual([60]);
       f.msg("ordinary fixture", 0x83, 62, 0);

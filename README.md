@@ -33,7 +33,8 @@ for tests and the `chimera` CLI.
   the zone's controls. Pressure raises the breath and slide moves brightness.
   A MIDI damper pedal holds released keys in Play and Sing. In MPE, the zone's manager
   channel controls its pedal. In this browser instrument, sending All Sounds Off to a zone
-  manager cuts that zone's held voices immediately and leaves other held inputs active.
+  manager cuts that zone's held voices immediately and leaves other held inputs active. In
+  Sing it also cuts a just-released coda when the zone alone owns the primary voice's ending.
   Once MIDI is connected, open **MPE setup** above the keys and choose **MPE Lower** or
   **MPE Upper** for a keyboard that did not announce its zone. This applies to that input
   for the current page, including if it reconnects. The fallback uses one manager and 15

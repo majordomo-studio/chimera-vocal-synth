@@ -18,7 +18,7 @@ import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../wasm/t
 import { nearestBody, type BodyMix } from "./body.ts";
 import { TUNES } from "../song/tunes.ts";
 import { fitSong, la } from "../song/fit.ts";
-import { retireMidiHarmony, type MidiHarmonyEvent } from "./midi.ts";
+import { retireMidiHarmony, type MidiHarmonyEvent, type MidiZone } from "./midi.ts";
 
 /** A note on the piano roll, on the voice clock (s); t1 is null while it is held. */
 export interface RollNote {
@@ -235,8 +235,12 @@ export function soundingSyllable(): string | null {
 let keys: number[] = [];
 /** gesture tags: a note uses tag (articulation, breath) and tag + 1 (pitch, vibrato) */
 let nextTag = 2;
-/** endings (glide, coda) that may still be playing: tag, and tag + 1 for the breath-out */
-const tails: number[] = [];
+/** Endings that may still be playing, with tag + 1 for the breath-out. */
+const tails: { tag: number; zone?: MidiZone; until: number }[] = [];
+let lastStandaloneCoda: MidiZone | undefined;
+let untrackedTailUntil = 0;
+/** Allow for a lagging worklet and residual acoustic energy after the final gesture. */
+const CODA_GUARD_SECONDS = 0.3;
 /** endings whose breath-out has not been dropped by a following note */
 let exhalesLive = false;
 
@@ -273,7 +277,7 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
   const tag = nextTag;
   nextTag += 2;
   // earlier codas may finish, but their breath-out must not open the folds on this onset
-  if (exhalesLive) for (const t of tails) engine.release(t + 1);
+  if (exhalesLive) for (const tail of tails) engine.release(tail.tag + 1);
   exhalesLive = false;
   const from = sounding;
   const legatoFrom = from ?? pendingCoda?.voice;
@@ -346,6 +350,7 @@ export function clearPluginNotes(): void {
 export function singNoteOn(midi: number, velocity: number, body: BodyMix, expression: NoteExpression = NEUTRAL_EXPRESSION, allowHarmony = false, time?: number): void {
   stopDemo();
   chordAnchor = null;
+  lastStandaloneCoda = undefined;
   engine.noteExpression(expression);
   keys = keys.filter((k) => k !== midi).concat(midi);
   const st = useSing.getState();
@@ -398,7 +403,7 @@ export function singHarmonyOff(contact: number, immediate?: boolean): void {
   pendingCoda = null;
 }
 
-export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: number) => NoteExpression): void {
+export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: number) => NoteExpression, zone?: MidiZone): void {
   keys = keys.filter((k) => k !== midi);
   const s = sounding;
   if (!s || s.midi !== midi) return;
@@ -419,21 +424,20 @@ export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: n
     pendingCoda = { voice: s, body };
     return;
   }
-  endCoda(s, body);
+  endCoda(s, body, zone);
 }
 
-/** Abort a retired primary without a coda. Other held keys can keep singing the same vowel. */
-export function singNotesSoundOff(notes: ReadonlySet<number>, body: BodyMix, expressionOf: (note: number) => NoteExpression): void {
-  keys = keys.filter((note) => !notes.has(note));
+/** Cut this zone's primary voice or exclusive coda. Other held keys can stay on the vowel. */
+export function singZoneSoundOff(zone: MidiZone, notes: ReadonlySet<number>, body: BodyMix, expressionOf: (note: number) => NoteExpression): void {
+  if (notes.size) keys = keys.filter((note) => !notes.has(note));
   const s = sounding;
-  if (!s || !notes.has(s.midi)) return;
-  engine.silencePrimary();
+  if (!s) return singCodaSoundOff(zone);
+  if (!notes.has(s.midi)) return;
+  silenceSungPrimary();
   s.note.t1 = now();
   sounding = null;
   chordAnchor = null;
   pendingCoda = null;
-  tails.length = 0;
-  exhalesLive = false;
   const next = keys.at(-1);
   if (next === undefined) {
     engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
@@ -443,14 +447,42 @@ export function singNotesSoundOff(notes: ReadonlySet<number>, body: BodyMix, exp
   startNote({ ...s.syl, onset: [] }, next, s.velocity ?? 96, body, s.note.text);
 }
 
-function endCoda(s: Sounding, body: BodyMix): void {
+/** The primary lane can cut an idle coda only when the whole remaining tail belongs to this zone. */
+function singCodaSoundOff(zone: MidiZone): void {
+  if (lastStandaloneCoda !== zone || demoRun || pendingCoda) return;
+  const t = now();
+  if (t < untrackedTailUntil) return;
+  const live = tails.filter((tail) => tail.until > t);
+  if (!live.length || live.some((tail) => tail.zone !== zone)) return;
+  silenceSungPrimary();
+  engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
+}
+
+function silenceSungPrimary(): void {
+  engine.silencePrimary();
+  clearSungTails();
+}
+
+function clearSungTails(): void {
+  lastStandaloneCoda = undefined;
+  untrackedTailUntil = 0;
+  tails.length = 0;
+  exhalesLive = false;
+}
+
+function endCoda(s: Sounding, body: BodyMix, zone?: MidiZone): void {
   const gs = planNoteOff(s.syl, s.midi, body);
   if (!gs.length) return;
   const tag = nextTag;
   nextTag += 2;
   engine.scheduleGestures(gs.map((g) => ({ ...g, tag: g.label === EXHALE_LABEL ? tag + 1 : tag })));
-  tails.push(tag);
-  if (tails.length > 8) tails.shift(); // long finished by now
+  const until = now() + Math.max(...gs.map((g) => g.t1 + g.rampOut + (g.releaseHold ?? 0))) + CODA_GUARD_SECONDS;
+  tails.push({ tag, zone, until });
+  lastStandaloneCoda = zone;
+  if (tails.length > 8) {
+    // Keep the existing release-tag limit. A dropped tag prevents a whole-voice cut until it has settled.
+    untrackedTailUntil = Math.max(untrackedTailUntil, tails.shift()!.until);
+  }
   exhalesLive = true;
 }
 
@@ -595,12 +627,11 @@ export function stopSinging(): void {
     sounding.note.t1 = now();
     sounding = null;
   }
-  for (const t of tails) {
-    engine.release(t);
-    engine.release(t + 1);
+  for (const tail of tails) {
+    engine.release(tail.tag);
+    engine.release(tail.tag + 1);
   }
-  tails.length = 0;
-  exhalesLive = false;
+  clearSungTails();
   keys = [];
 }
 
