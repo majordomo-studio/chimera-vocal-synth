@@ -351,8 +351,9 @@ function control(port: Port, channel: number, number: number, value: number): vo
         if (owner.port === port && inScope(owner.channel)) owner.slideOrigin = port.channels[owner.channel].slide;
       }
     }
-    releaseDamper(port);
+    // Let a pedal-held voice receive the reset before its coda starts.
     updateExpression(port, channel);
+    releaseDamper(port);
   } else if (number === 74 && role(port, channel) !== -1) {
     state.slide = value;
     updateExpression(port, channel);

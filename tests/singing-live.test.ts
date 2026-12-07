@@ -431,7 +431,11 @@ describe("Sing mode, live keys", () => {
     stopSinging();
   });
 
-  test.each(["Note Off", "manager All Notes Off"])("Web MIDI damper keeps a bent vowel and its coda after %s", async (releaseMessage) => {
+  test.each([
+    { label: "Note Off", release: [0x81, 48, 0], pedalUp: [0xb0, 64, 0], resetsManager: false },
+    { label: "manager All Notes Off", release: [0xb0, 123, 0], pedalUp: [0xb0, 64, 0], resetsManager: false },
+    { label: "manager Reset All Controllers", release: [0x81, 48, 0], pedalUp: [0xb0, 121, 0], resetsManager: true },
+  ])("Web MIDI damper preserves the member bend through a voiced coda after $label", async ({ release, pedalUp, resetsManager }) => {
     const { useStore } = await import("../src/ui/store.ts");
     const port = {
       id: "pedal-keyboard", name: "Pedal keyboard", state: "connected",
@@ -465,23 +469,28 @@ describe("Sing mode, live keys", () => {
       useSing.getState().setLyrics("man goes");
       useSing.getState().setVibrato(0);
       send(0xe1, 0, 72); // six semitones on the configured member
+      if (resetsManager) {
+        send(0xb0, 101, 0);
+        send(0xb0, 100, 0);
+        send(0xb0, 6, 12);
+        send(0xe0, 0, 96); // six more semitones from the manager
+      }
       send(0x91, 48, 96); // the same pitch starts fresh in Sing
       expect(useSing.getState().cursor).toBe(1);
       run(0.25);
-      if (releaseMessage === "Note Off") send(0x81, 48, 0);
-      else send(0xb0, 123, 0);
+      send(...release);
       send(0xe1, 0, 64); // channel state for the next physical note
       const held = run(0.25);
       expect(state().heldNotes).toEqual([48]);
-      expect(Math.abs(cents(median(held.late(held.f0)), 54))).toBeLessThan(30);
+      expect(Math.abs(cents(median(held.late(held.f0)), resetsManager ? 60 : 54))).toBeLessThan(30);
       expect(useSing.getState().cursor).toBe(1);
       expect(gesturesOf().some((g) => g.label === "n")).toBe(false);
 
-      send(0xb0, 64, 0);
+      send(...pedalUp);
       expect(state().heldNotes).toEqual([]);
       expect(gesturesOf().some((g) => g.label === "n")).toBe(true);
-      const release = run(0.14);
-      expect(release.f0.some((f, i) => i > 15 && release.voicing[i] > 0.4 && Math.abs(cents(f, 54)) < 75)).toBe(true);
+      const coda = run(0.14);
+      expect(coda.f0.some((f, i) => i > 15 && coda.voicing[i] > 0.4 && Math.abs(cents(f, 54)) < 75)).toBe(true);
       expect(useSing.getState().cursor).toBe(1);
 
       useSing.getState().setLyrics("one two three");
