@@ -18,6 +18,15 @@ export interface HarmonyAnchor {
   nucleus: number;
 }
 
+export interface SungPitch {
+  tag: number;
+  start: number;
+  ramp: number;
+  expression: NoteExpression;
+  releasePitch?: number;
+  releaseArtic?: number;
+}
+
 export type ToWorklet =
   | { type: "body"; body: BodyMix }
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
@@ -25,6 +34,7 @@ export type ToWorklet =
   | { type: "gate"; level: number }
   | { type: "silencePrimary" }
   | { type: "noteExpression"; expression: NoteExpression; f0?: number; reset?: boolean; snap?: boolean }
+  | { type: "sungExpression"; expression: NoteExpression }
   | { type: "prepareHarmony"; enabled: boolean }
   | { type: "harmonyNote"; contact: number; expression: NoteExpression; f0?: number }
   | { type: "singHarmonyNote"; contact: number; expression: NoteExpression; f0: number; gestures: Gesture[];
@@ -33,7 +43,7 @@ export type ToWorklet =
   | { type: "telemetry"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
   | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean;
-      lead?: number; harmonyAnchor?: HarmonyAnchor }
+      lead?: number; harmonyAnchor?: HarmonyAnchor; sungPitch?: SungPitch; sungCoda?: number }
   | { type: "stopSpeech" }
   /** switch the active voice: "human" or a creature id */
   | { type: "creature"; id: string; params?: Record<string, number> }

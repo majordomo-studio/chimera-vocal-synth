@@ -8,7 +8,7 @@ import { chimeraModule } from "../wasm/chimera.ts";
 import { inPlugin, ipc, sendToPlugin, setParam, volumeToDb } from "./pluginBridge.ts";
 import { SampleAnalyser, type Analyser } from "./sampleAnalyser.ts";
 import { preferPlaybackSession } from "./session.ts";
-import type { ToWorklet, FromWorklet, HarmonyAnchor, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
+import type { ToWorklet, FromWorklet, HarmonyAnchor, SungPitch, TelemetryMessage, PlannedMessage, CreatureTelemetryMessage } from "../worklet/protocol.ts";
 import type { BodyMix } from "../wasm/types.ts";
 import type { HumanArtic } from "../wasm/types.ts";
 import type { VoiceSource } from "../wasm/types.ts";
@@ -450,8 +450,8 @@ export class AudioEngine {
   }
 
   /** Gestures planned on the main thread, times relative to arrival + lead (live playing). */
-  scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006, harmonyAnchor?: HarmonyAnchor): void {
-    this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead, harmonyAnchor });
+  scheduleGestures(gestures: import("../wasm/types.ts").Gesture[], lead = 0.006, harmonyAnchor?: HarmonyAnchor, sungPitch?: SungPitch, sungCoda?: number): void {
+    this.send({ type: "schedule", gestures, segments: [], end: 0, id: ++this.speakId, replace: false, lead, harmonyAnchor, sungPitch, sungCoda });
   }
 
   beatHit(id: string, note?: number, accent?: number): void {
@@ -473,6 +473,10 @@ export class AudioEngine {
     if (inPlugin) return;
     if (f0 !== undefined && this.pendingSource) delete this.pendingSource.f0;
     this.send({ type: "noteExpression", expression, f0, reset, snap });
+  }
+
+  sungExpression(expression: NoteExpression): void {
+    if (!inPlugin) this.send({ type: "sungExpression", expression });
   }
 
   setWebHarmony(enabled: boolean): void {

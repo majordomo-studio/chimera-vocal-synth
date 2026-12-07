@@ -35,7 +35,7 @@
 pub mod api;
 
 use chimera::anatomy::human::{ArticPatch, BodyMix, N_ARTIC};
-use chimera::control::score::{Gesture, Label, N_CONTROL, Targets};
+use chimera::control::score::{ControlKey, Gesture, Label, N_CONTROL, Targets};
 use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
 use chimera::voice::human_voice::{DEFAULT_SOURCE, SourcePatch, TELE_LABELS, VoiceTelemetry};
@@ -411,6 +411,58 @@ pub unsafe extern "C" fn engine_set_note_expression(h: *mut Handle, pressure: f6
 pub unsafe extern "C" fn engine_set_note_bend(h: *mut Handle, semitones: f64) {
     if semitones.is_finite() {
         handle!(h).engine.set_bend(chimera::math::pow(2.0, semitones.clamp(-96.0, 96.0) / 12.0));
+    }
+}
+
+/// Bend the incoming sung pitch without changing the sound of the outgoing score.
+/// A non-finite tag names no incoming gestures yet. If an unstarted sung pitch
+/// is superseded, overwrite its recorded off-glide with the actually sounding pitch.
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_sung_bend(h: *mut Handle, semitones: f64, tag: f64, incoming_start: f64, prefix_count: usize, prefix_end: f64) -> u32 {
+    if !semitones.is_finite() {
+        return 0;
+    }
+    let h = handle!(h);
+    let bend = chimera::math::pow(2.0, semitones.clamp(-96.0, 96.0) / 12.0);
+    let voice = h.engine.voice_mut();
+    let changed = voice.bend != bend;
+    if changed {
+        voice.score.rebase_outgoing_pitch(voice.bend / bend, tag.is_finite().then_some(tag), incoming_start);
+        voice.bend = bend;
+    }
+    if prefix_count != 0 {
+        let outgoing_f0 = voice.glottis.params.f0 / bend;
+        for record in h.records.chunks_exact_mut(GESTURE_RECORD).take(prefix_count.min(MAX_SCHEDULE)) {
+            let mut gesture = read_gesture(record);
+            if gesture.t0 < prefix_end && gesture.targets.has(ControlKey::F0) {
+                gesture.targets.set(ControlKey::F0, outgoing_f0);
+                write_gesture(&gesture, record);
+            }
+        }
+    }
+    u32::from(changed)
+}
+
+/// Keep an already active outgoing pitch through the incoming note's lead-in.
+/// Action 0 schedules a release, 1 extends an active release, and 2 discards
+/// pitch gestures when the note has never contributed audio.
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_release_sung_pitch(h: *mut Handle, tag: f64, incoming_ramp: f64, action: u32) {
+    let h = handle!(h);
+    let now = h.engine.clock();
+    match action {
+        0 => {
+            let active = incoming_ramp > now && h.engine.score().active_at(now)
+                .any(|g| g.tag == Some(tag) && g.targets.has(ControlKey::F0));
+            h.engine.release_at(tag, if active { incoming_ramp } else { now });
+        }
+        1 => h.engine.voice_mut().score.extend_active_pitch(tag, now, incoming_ramp),
+        2 => h.engine.voice_mut().score.discard_tag(tag),
+        _ => {}
     }
 }
 

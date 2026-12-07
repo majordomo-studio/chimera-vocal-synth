@@ -4,6 +4,7 @@
 //! telemetry, params and calls. Driven through the same C ABI the worklet uses.
 use chimera::phonetics::ipa::tokenize_ipa;
 use chimera::phonetics::planner::{PlanOptions, plan_utterance};
+use chimera::control::score::{ControlKey, Gesture, Targets};
 use chimera_wasm::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -61,6 +62,17 @@ fn the_audio_thread_abi_does_not_allocate() {
         }
         engine_schedule(h, plan.gestures.len(), 0.03, 1);
         render(400); // speech: labelled gestures in every telemetry snapshot
+        let pitch = Gesture::new(0.0, 1.0, 0.04, 0.06, 6.0, Targets::default().with(ControlKey::F0, 220.0)).tag(8.0);
+        write_gesture(&pitch, &mut rec[..GESTURE_RECORD]);
+        engine_schedule(h, 1, 0.0, 1);
+        render(8);
+        let now = engine_clock(h);
+        engine_set_sung_bend(h, 7.0, f64::NAN, f64::NAN, 1, 0.02);
+        engine_release_sung_pitch(h, 8.0, now + 0.04, 0);
+        engine_set_sung_bend(h, -1.0, 7.0, now + 0.02, 0, 0.0);
+        engine_release_sung_pitch(h, 8.0, now + 0.06, 1);
+        engine_release_sung_pitch(h, 8.0, 0.0, 2);
+        render(40);
         let vals = std::slice::from_raw_parts_mut(engine_values(h), 32);
         vals.fill(f64::NAN);
         vals[0] = 0.8; // jaw

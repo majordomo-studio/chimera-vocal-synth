@@ -12,7 +12,7 @@ import { engine } from "../audio/AudioEngine.ts";
 import { inPlugin, setParam } from "../audio/pluginBridge.ts";
 import { g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
-import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
+import { planSong, planNoteOn, planWebNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
 import { EXHALE_LABEL } from "../wasm/engine.ts";
 import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../wasm/types.ts";
 import { nearestBody, type BodyMix } from "./body.ts";
@@ -197,6 +197,8 @@ interface Sounding {
   /** the syllable whose vowel is sounding (a melisma keeps its parent's, for the coda) */
   syl: Syllable;
   tag: number;
+  pitchTag?: number;
+  bend?: number;
   velocity?: number;
   note: RollNote;
 }
@@ -246,6 +248,7 @@ let exhalesLive = false;
 
 /** breath level for a key velocity (1 at the on-screen keys' default of 96) */
 const breathFor = (velocity: number) => 0.62 + 0.4 * Math.min(1, Math.max(0, velocity / 96)) + 0.12 * Math.max(0, (velocity - 96) / 31);
+const soundingBend = (expression: NoteExpression) => Math.max(-96, Math.min(96, expression.bend));
 
 const now = () => engine.voiceClock() ?? 0;
 
@@ -272,7 +275,7 @@ function parentOf(syls: Syllable[], i: number): Syllable {
   return AH;
 }
 
-function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix, text: string, chordTime?: number): void {
+function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix, text: string, expression: NoteExpression, chordTime?: number): void {
   const t = now();
   const tag = nextTag;
   nextTag += 2;
@@ -282,31 +285,38 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
   const from = sounding;
   const legatoFrom = from ?? pendingCoda?.voice;
   pendingCoda = null;
-  if (from) {
-    engine.release(from.tag);
-    engine.release(from.tag + 1);
-    from.note.t1 = t;
-  }
-  const gs: Gesture[] = planNoteOn(syl, midi, {
+  if (from) from.note.t1 = t;
+  const bend = soundingBend(expression);
+  const pitchTag = tag + 1;
+  const { gestures, pitchStart, pitchRamp } = planWebNoteOn(syl, midi, {
     body, vibrato: useSing.getState().vibrato, tag,
-    legatoFrom: legatoFrom ? { syl: legatoFrom.syl, midi: legatoFrom.midi } : undefined,
+    legatoFrom: legatoFrom ? { syl: legatoFrom.syl, midi: legatoFrom.midi + (legatoFrom.bend ?? 0) - bend } : undefined,
   });
   const breath = breathFor(velocity);
-  for (const g of gs) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
-  sounding = { midi, syl, tag, velocity, note: addNote(midi, t, text) };
-  const nucleus = chordTime === undefined ? undefined : heldNucleus(gs, tag);
+  for (const g of gestures) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
+  sounding = { midi, syl, tag, pitchTag, bend, velocity, note: addNote(midi, t, text) };
+  const nucleus = chordTime === undefined ? undefined : heldNucleus(gestures, tag);
   chordAnchor = nucleus === undefined || chordTime === undefined ? null : { voice: sounding, at: chordTime };
-  engine.scheduleGestures(gs, undefined, nucleus === undefined ? undefined : { tag, nucleus });
+  engine.scheduleGestures(gestures, undefined, nucleus === undefined ? undefined : { tag, nucleus }, {
+    tag: pitchTag, start: pitchStart, ramp: pitchRamp, expression, releaseArtic: from?.tag, releasePitch: from?.pitchTag,
+  });
 }
 
 /** The held vowel moves to a new pitch (melisma, or back to a key still down). */
-function glide(midi: number, text: string): void {
+function glide(midi: number, text: string, expression: NoteExpression): void {
   const s = sounding!;
   const t = now();
-  engine.release(s.tag + 1);
-  engine.scheduleGestures(planMelisma(midi, { vibrato: useSing.getState().vibrato, tag: s.tag }));
+  const tag = nextTag;
+  nextTag += 2;
+  const pitchTag = tag + 1;
+  const gestures = planMelisma(midi, { vibrato: useSing.getState().vibrato, tag });
+  engine.scheduleGestures(gestures, undefined, undefined, {
+    tag: pitchTag, start: gestures[0].t0, ramp: gestures[0].t0 - gestures[0].rampIn, expression, releasePitch: s.pitchTag,
+  });
   s.note.t1 = t;
   s.midi = midi;
+  s.pitchTag = pitchTag;
+  s.bend = soundingBend(expression);
   s.note = addNote(midi, t, text);
 }
 
@@ -351,23 +361,24 @@ export function singNoteOn(midi: number, velocity: number, body: BodyMix, expres
   stopDemo();
   chordAnchor = null;
   lastStandaloneCoda = undefined;
-  engine.noteExpression(expression);
   keys = keys.filter((k) => k !== midi).concat(midi);
   const st = useSing.getState();
   const syls = st.syllables.length ? st.syllables : [AH];
   const i = st.cursor % syls.length;
   const syl = syls[i];
-  if (syl.melisma && sounding) glide(midi, syl.text);
+  if (syl.melisma && sounding) glide(midi, syl.text, expression);
   // a melisma with nothing held: sing its vowel again, without the onset
   else {
     const chordTime = allowHarmony && !syl.melisma ? (time ?? performance.now()) : undefined;
-    startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text, chordTime);
+    startNote(syl.melisma ? { ...parentOf(syls, i), onset: [] } : syl, midi, velocity, body, syl.text, expression, chordTime);
   }
   useSing.setState({ cursor: (i + 1) % syls.length });
 }
 
 export function expressSungNote(midi: number, expression: NoteExpression): void {
-  if (sounding?.midi === midi) engine.noteExpression(expression);
+  if (sounding?.midi !== midi) return;
+  sounding.bend = soundingBend(expression);
+  engine.sungExpression(expression);
 }
 
 export function sungHarmonyLead(time: number): number | undefined {
@@ -409,12 +420,11 @@ export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: n
   if (!s || s.midi !== midi) return;
   if (keys.length) {
     const next = keys[keys.length - 1];
-    engine.noteExpression(expressionOf?.(next));
-    glide(next, "~");
+    glide(next, "~", expressionOf?.(next) ?? NEUTRAL_EXPRESSION);
     return;
   }
   engine.release(s.tag);
-  engine.release(s.tag + 1);
+  engine.release(s.pitchTag ?? s.tag + 1);
   s.note.t1 = now();
   sounding = null;
   // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
@@ -443,8 +453,8 @@ export function singZoneSoundOff(zone: MidiZone, notes: ReadonlySet<number>, bod
     engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
     return;
   }
-  engine.noteExpression(expressionOf(next), undefined, true);
-  startNote({ ...s.syl, onset: [] }, next, s.velocity ?? 96, body, s.note.text);
+  engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
+  startNote({ ...s.syl, onset: [] }, next, s.velocity ?? 96, body, s.note.text, expressionOf(next));
 }
 
 /** The primary lane can cut an idle coda only when the whole remaining tail belongs to this zone. */
@@ -475,7 +485,7 @@ function endCoda(s: Sounding, body: BodyMix, zone?: MidiZone): void {
   if (!gs.length) return;
   const tag = nextTag;
   nextTag += 2;
-  engine.scheduleGestures(gs.map((g) => ({ ...g, tag: g.label === EXHALE_LABEL ? tag + 1 : tag })));
+  engine.scheduleGestures(gs.map((g) => ({ ...g, tag: g.label === EXHALE_LABEL ? tag + 1 : tag })), undefined, undefined, undefined, s.pitchTag);
   const until = now() + Math.max(...gs.map((g) => g.t1 + g.rampOut + (g.releaseHold ?? 0))) + CODA_GUARD_SECONDS;
   tails.push({ tag, zone, until });
   lastStandaloneCoda = zone;
@@ -623,7 +633,7 @@ export function stopSinging(): void {
   engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
   if (sounding) {
     engine.release(sounding.tag);
-    engine.release(sounding.tag + 1);
+    engine.release(sounding.pitchTag ?? sounding.tag + 1);
     sounding.note.t1 = now();
     sounding = null;
   }

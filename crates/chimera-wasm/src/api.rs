@@ -6,6 +6,7 @@
 use chimera::airway::frequency::{find_peaks, transfer_function};
 use chimera::anatomy::human::{BodyMix, HumanArtic, HumanFrame};
 use chimera::control::beat_player::BeatPlayer;
+use chimera::control::score::ControlKey;
 use chimera::creatures::voice::CreatureVoice;
 use chimera::math;
 use chimera::phonetics::beatbox::{self, BeatStep};
@@ -159,6 +160,17 @@ fn dispatch(st: &mut State, req: &Value) -> Res {
         "planPhrases" => to_json(&planner::plan_phrases(&arg::<Vec<PhraseInput>>(req, "phrases")?, &arg::<PlanOptions>(req, "options")?)),
         "planSong" => to_json(&sing::plan_song(&arg::<Vec<SungNote>>(req, "notes")?, &arg::<SongOptions>(req, "options")?)),
         "planNoteOn" => to_json(&sing::plan_note_on(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, &arg::<NoteOnOptions>(req, "options")?)),
+        "planWebNoteOn" => {
+            let options: NoteOnOptions = arg(req, "options")?;
+            let gestures = sing::plan_note_on(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, &options);
+            // Live planning puts a falling off-glide before the next note's pitch gestures.
+            let outgoing_pitch = options.legato_from.as_ref()
+                .and_then(|from| planner::offglide(&from.syl.nucleus.ipa))
+                .is_some_and(|ipa| planner::is_vowel(ipa, options.body));
+            let (pitch_start, pitch_ramp) = gestures.iter().filter(|g| g.targets.has(ControlKey::F0))
+                .nth(usize::from(outgoing_pitch)).map_or((0.0, 0.0), |g| (g.t0, g.t0 - g.ramp_in));
+            Ok(json!({ "gestures": gestures, "pitchStart": pitch_start, "pitchRamp": pitch_ramp }))
+        }
         "planNoteOff" => to_json(&sing::plan_note_off(&arg::<Syllable>(req, "syl")?, arg(req, "midi")?, arg::<BodyMix>(req, "body")?)),
         "planMelisma" => to_json(&sing::plan_melisma(arg(req, "midi")?, &arg::<MelismaOptions>(req, "options")?)),
         // ---------------------------------------------------------------- beatbox

@@ -8,7 +8,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import { initEngine, WasmVoice } from "./harness.ts";
 import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../src/wasm/types.ts";
-import type { ToWorklet } from "../src/worklet/protocol.ts";
+import type { SungPitch, ToWorklet } from "../src/worklet/protocol.ts";
 const MALE = { female: 0, child: 0 };
 
 await initEngine();
@@ -26,8 +26,8 @@ const fakeEngine = {
   latest: null,
   voiceClock: () => voice.clock,
   onPlanned: (f: typeof planned) => ((planned = f), () => {}),
-  scheduleGestures: (gs: Gesture[], lead = 0.006) => {
-    voice.schedule(gs, lead);
+  scheduleGestures: (gs: Gesture[], lead = 0.006, _anchor?: unknown, pitch?: SungPitch, sungCoda?: number) => {
+    voice.schedule(gs, lead, false, pitch, sungCoda);
   },
   schedule: (plan: { gestures: Gesture[] }) => {
     voice.schedule(plan.gestures, 0.03, true);
@@ -37,6 +37,7 @@ const fakeEngine = {
     if (f0 !== undefined) voice.setSource({ f0 });
     voice.noteExpression(expression, reset);
   },
+  sungExpression: (expression: NoteExpression) => voice.sungExpression(expression),
   release: (tag: number) => voice.release(tag),
   stopSpeech: () => voice.stop(),
   silencePrimary: () => {
@@ -91,6 +92,70 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test.each([
+    { name: "held vowel", words: "ah ah ah", originalBend: 12, incomingBend: 0 },
+    { name: "diphthong, coda and voiced onset", words: "find new words", originalBend: 12, incomingBend: 0 },
+    { name: "bend after a neutral strike", words: "find new words", originalBend: 0, incomingBend: -12 },
+  ])("notes with equal effective pitch stay steady across $name", ({ words, originalBend, incomingBend }) => {
+    stopSinging();
+    voice = new WasmVoice(FS);
+    try {
+      useSing.getState().setLyrics(words);
+      useSing.getState().setVibrato(0);
+      voice.setSource({ drift: 0 });
+      singNoteOn(60, 96, MALE, { ...NEUTRAL_EXPRESSION, bend: originalBend });
+      run(0.35);
+      singNoteOn(72, 96, MALE);
+      if (incomingBend) expressSungNote(72, { ...NEUTRAL_EXPRESSION, bend: incomingBend });
+      const transition = run(0.35);
+      const active = transition.f0.filter((_, i) => transition.voicing[i] > 0.5 && transition.rms[i] > 0.01);
+      const target = 72 + incomingBend;
+      expect(active.length).toBeGreaterThan(40);
+      expect(Math.abs(cents(Math.min(...active), target))).toBeLessThan(45);
+      expect(Math.abs(cents(median(transition.late(transition.f0)), target))).toBeLessThan(20);
+      expect(useSing.getState().cursor).toBe(2);
+    } finally {
+      stopSinging();
+    }
+  });
+
+  test.each([
+    { name: "same-frame diphthong", words: "find mine words", between: 0 },
+    { name: "diphthong just after the strike", words: "find mine words", between: 256 },
+    { name: "diphthong before its next vowel", words: "find mine words", between: 2432 },
+    { name: "same-frame melisma before a consonant", words: "mine - words", between: 0 },
+    { name: "same-frame melisma between vowels", words: "ah - land", between: 0 },
+    { name: "released coda", words: "find mine words", between: 0, releaseBefore: true },
+    { name: "return to a held key", words: "find mine words", between: 4736, fallback: true },
+  ])("an unstarted bent note supplies no pitch during $name", ({ words, between, releaseBefore, fallback }) => {
+    stopSinging();
+    voice = new WasmVoice(FS);
+    try {
+      useSing.getState().setLyrics(words);
+      useSing.getState().setVibrato(0);
+      voice.setSource({ drift: 0 });
+      const originalExpression = { ...NEUTRAL_EXPRESSION, bend: 12 };
+      singNoteOn(60, 96, MALE, originalExpression);
+      run(0.35);
+      singNoteOn(64, 96, MALE, { ...NEUTRAL_EXPRESSION, bend: 20 });
+      run(between / FS);
+      if (releaseBefore) {
+        singNoteOff(60, MALE);
+        singNoteOff(64, MALE);
+      }
+      if (fallback) singNoteOff(64, MALE, () => originalExpression);
+      else singNoteOn(72, 96, MALE);
+      const transition = run(20480 / FS);
+      const voiced = transition.f0.filter((_, i) => transition.voicing[i] > 0.5 && transition.rms[i] > 0.01);
+      expect(voiced.length).toBeGreaterThan(70);
+      expect(Math.abs(cents(Math.min(...voiced), 72))).toBeLessThan(45);
+      expect(Math.abs(cents(Math.max(...voiced), 72))).toBeLessThan(45);
+      expect(useSing.getState().cursor).toBe(fallback ? 2 : 0);
+    } finally {
+      stopSinging();
+    }
+  });
+
   test.each(["released vowel", "local key", "other MIDI input", "two released codas", "reconnected input"])("zone panic and an already released coda with %s", async (survivor) => {
     const { useStore } = await import("../src/ui/store.ts");
     type Input = { id: string; name: string; state: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null };

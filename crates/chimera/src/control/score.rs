@@ -347,6 +347,16 @@ impl GestureScore {
                 g.t1 = t;
             }
         }
+        self.refresh_end();
+    }
+
+    /// Remove every gesture with this tag before it has contributed any audio.
+    pub fn discard_tag(&mut self, tag: f64) {
+        self.gestures.retain(|g| g.tag != Some(tag));
+        self.refresh_end();
+    }
+
+    fn refresh_end(&mut self) {
         let mut end = 0.0;
         for g in &self.gestures {
             end = js_max(end, g.end());
@@ -368,6 +378,38 @@ impl GestureScore {
 
     pub fn gestures(&self) -> &[Gesture] {
         &self.gestures
+    }
+
+    /// Compensate earlier pitch gestures for a new live bend. The incoming pitch
+    /// keeps its authored target and takes the bend as it gains weight.
+    pub fn rebase_outgoing_pitch(&mut self, ratio: f64, tag: Option<f64>, incoming_start: f64) {
+        for g in &mut self.gestures {
+            if tag.is_some() && g.tag == tag && g.t0 >= incoming_start {
+                continue;
+            }
+            if let Some(f0) = g.targets.get(ControlKey::F0) {
+                g.targets.set(ControlKey::F0, f0 * ratio);
+            }
+        }
+    }
+
+    /// Extend the sounding part of a pitch release when the next note's bend
+    /// arrives during its lead-in. Finished or future gestures stay ended.
+    pub fn extend_active_pitch(&mut self, tag: f64, now: f64, until: f64) {
+        if until <= now {
+            return;
+        }
+        let latest = self.active_at(now)
+            .filter(|g| g.tag == Some(tag) && g.t0 <= now && g.targets.has(ControlKey::F0))
+            .map(|g| g.t0).max_by(f64::total_cmp);
+        if let Some(start) = latest {
+            for g in &mut self.gestures {
+                if g.tag == Some(tag) && g.t0 == start && g.t1 < until {
+                    g.t1 = until;
+                    self.end = js_max(self.end, g.end());
+                }
+            }
+        }
     }
 
     /// Active gestures at time t (for visualisation), in score order.

@@ -8,7 +8,7 @@
  */
 import { writeGestures, writeSteps, fromUtf8, utf8, CONTROL_KEYS } from "../wasm/wire.ts";
 import { TELE_HEADER, TELE_LABELS, decodeTelemetry, telemetryLength } from "./telemetry.ts";
-import type { ToWorklet, FromWorklet, TelemetryMessage } from "./protocol.ts";
+import type { ToWorklet, FromWorklet, SungPitch, TelemetryMessage } from "./protocol.ts";
 import type { BodyMix, CreatureTelemetry, HumanArtic, NoteExpression, VoiceSource } from "../wasm/types.ts";
 
 // Minimal AudioWorkletGlobalScope typings
@@ -56,6 +56,11 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private harmonyContact: number | undefined;
   private harmonyScoreTag: number | undefined;
   private harmonyAnchor: { tag: number; frame: number } | undefined;
+  private sungPitch: (Pick<SungPitch, "tag" | "start" | "ramp" | "releasePitch"> & {
+    expressive: boolean;
+    scheduledFrame: number;
+    discarded?: boolean;
+  }) | undefined;
   private harmonyStartFrame = 0;
   private renderedFrames = 0;
   private harmonyMix = 0;
@@ -147,6 +152,16 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     this.x.engine_set_note_expression(h, expression.pressure, expression.slide, reset ? 1 : 0);
   }
 
+  private setSungExpression(expression: NoteExpression, pitch?: Pick<SungPitch, "tag" | "start">, prefixCount = 0, prefixEnd = 0): boolean {
+    const changed = this.x.engine_set_sung_bend(this.h, expression.bend, pitch?.tag ?? NaN, pitch?.start ?? NaN, prefixCount, prefixEnd) !== 0;
+    this.x.engine_set_note_expression(this.h, expression.pressure, expression.slide, 0);
+    return changed;
+  }
+
+  private unheardSungPitch(pitch: NonNullable<typeof this.sungPitch>): boolean {
+    return this.renderedFrames === pitch.scheduledFrame || this.x.engine_clock(this.h) < pitch.ramp;
+  }
+
   private prepareHarmony(enabled: boolean): void {
     this.harmonyEnabled = enabled;
     if (!enabled) {
@@ -214,6 +229,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     switch (m.type) {
       case "body":
         this.harmonyAnchor = undefined;
+        this.sungPitch = undefined;
         this.primarySilenced = false;
         x.engine_set_body(h, m.body.female, m.body.child);
         if (this.harmonyHandle) {
@@ -237,9 +253,22 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       }
       case "noteExpression":
+        if (m.reset) {
+          if (this.sungPitch?.releasePitch !== undefined) x.engine_release(h, this.sungPitch.releasePitch);
+          this.sungPitch = undefined;
+        }
         this.setExpression(h, m.expression, m.f0, m.reset);
         if (m.snap) x.engine_snap_pitch(h);
         break;
+      case "sungExpression": {
+        const pitch = this.sungPitch;
+        const changed = this.setSungExpression(m.expression, pitch);
+        if (changed && pitch) {
+          pitch.expressive = true;
+          if (pitch.releasePitch !== undefined) x.engine_release_sung_pitch(h, pitch.releasePitch, pitch.ramp, 1);
+        }
+        break;
+      }
       case "prepareHarmony":
         this.prepareHarmony(m.enabled);
         break;
@@ -258,16 +287,41 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         x.engine_cut_human_voice(h);
         this.primarySilenced = true;
         this.harmonyAnchor = undefined;
+        this.sungPitch = undefined;
         break;
       case "telemetry":
         this.telemetryOn = m.enabled;
         break;
       case "schedule": {
+        const prior = this.sungPitch;
+        if (prior?.discarded && m.sungCoda === prior.tag) break;
         // planning happened on the main thread; the engine shifts the gestures onto its clock
         const n = writeGestures(this.mem, x.engine_records(h), m.gestures, MAX_GESTURES);
         if (n > 0) this.primarySilenced = false;
         const lead = m.lead ?? 0.03;
+        const pitch = m.sungPitch;
+        let releasePitch = pitch?.releasePitch;
+        let expressive = false;
+        if (pitch) {
+          const ramp = x.engine_clock(h) + lead + pitch.ramp;
+          const superseded = prior && releasePitch === prior.tag && this.unheardSungPitch(prior) && (prior.expressive || pitch.expression.bend !== 0);
+          if (releasePitch === undefined && prior?.releasePitch !== undefined) x.engine_release(h, prior.releasePitch);
+          if (pitch.releaseArtic !== undefined) x.engine_release(h, pitch.releaseArtic);
+          const changed = this.setSungExpression(pitch.expression, undefined, superseded ? n : 0, pitch.start);
+          expressive = !!superseded || changed || pitch.expression.bend !== 0;
+          if (superseded) {
+            // A key whose own pitch ramp never began cannot supply the next off-glide.
+            x.engine_release_sung_pitch(h, prior.tag, 0, 2);
+            releasePitch = prior.releasePitch;
+            if (releasePitch !== undefined) x.engine_release_sung_pitch(h, releasePitch, ramp, 1);
+          } else if (releasePitch !== undefined) {
+            if (changed) x.engine_release_sung_pitch(h, releasePitch, ramp, 0);
+            else x.engine_release(h, releasePitch);
+          }
+        }
         const off = x.engine_schedule(h, n, lead, m.replace ? 1 : 0);
+        if (pitch) this.sungPitch = { tag: pitch.tag, start: off + pitch.start, ramp: off + pitch.ramp, releasePitch, expressive, scheduledFrame: this.renderedFrames };
+        else if (m.replace) this.sungPitch = undefined;
         const anchor = m.harmonyAnchor;
         this.harmonyAnchor = anchor ? { tag: anchor.tag, frame: this.renderedFrames + Math.ceil((lead + anchor.nucleus) * sampleRate) } : undefined;
         if (m.segments.length) this.post({ type: "planned", id: m.id, t0: off, end: m.end + off, segments: m.segments.map((s) => ({ ...s, t0: s.t0 + off, t1: s.t1 + off })) });
@@ -276,10 +330,17 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "stopSpeech":
         x.engine_stop_speech(h);
         this.harmonyAnchor = undefined;
+        this.sungPitch = undefined;
         break;
-      case "release":
-        x.engine_release(h, m.tag);
+      case "release": {
+        const pitch = this.sungPitch;
+        if (pitch?.expressive && m.tag === pitch.tag && this.unheardSungPitch(pitch)) {
+          x.engine_release_sung_pitch(h, pitch.tag, 0, 2);
+          if (pitch.releasePitch !== undefined) x.engine_release(h, pitch.releasePitch);
+          pitch.discarded = true;
+        } else x.engine_release(h, m.tag);
         break;
+      }
       case "beat": {
         if (m.playing) this.primarySilenced = false;
         const n = m.steps ? writeSteps(this.mem, x.engine_records(h), m.steps) : 0;
@@ -293,6 +354,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       case "creature":
         this.stopHarmony(true);
+        this.sungPitch = undefined;
         this.primarySilenced = false;
         this.creature = m.id === "human" ? (x.engine_set_human(h), null) : this.engineJson<CreatureInfo>("engine_set_creature", { id: m.id, params: m.params ?? {} });
         this.postReady();

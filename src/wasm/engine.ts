@@ -220,6 +220,10 @@ export function planNoteOn(syl: Syllable, midi: number, options: { body: BodyMix
   return call("planNoteOn", { syl, midi, options });
 }
 
+export function planWebNoteOn(syl: Syllable, midi: number, options: Parameters<typeof planNoteOn>[2]): { gestures: Gesture[]; pitchStart: number; pitchRamp: number } {
+  return call("planWebNoteOn", { syl, midi, options });
+}
+
 export function planMelisma(midi: number, options: { vibrato: number; tag: number }): Gesture[] {
   return call("planMelisma", { midi, options });
 }
