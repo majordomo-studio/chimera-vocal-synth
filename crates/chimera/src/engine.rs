@@ -155,6 +155,12 @@ impl Engine {
         }
     }
 
+    /// Cut excitation, resonances and scheduled gestures of the human voice without allocating.
+    pub fn cut_human_voice(&mut self) {
+        self.gate_level = 0.0;
+        self.voice.cut_sound();
+    }
+
     // ---------------------------------------------------------------- creatures
 
     /// Play a creature instead of the human voice (`None`: back to the human), starting from

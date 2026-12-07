@@ -23,6 +23,7 @@ export type ToWorklet =
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
+  | { type: "silencePrimary" }
   | { type: "noteExpression"; expression: NoteExpression; f0?: number; reset?: boolean; snap?: boolean }
   | { type: "prepareHarmony"; enabled: boolean }
   | { type: "harmonyNote"; contact: number; expression: NoteExpression; f0?: number }

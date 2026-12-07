@@ -208,6 +208,30 @@ describe("worklet ordering", () => {
     expect(wet.samples.findIndex((sample, i) => sample !== dry.samples[i])).toBe(97);
     expect(splitWet.samples.findIndex((sample, i) => sample !== splitDry.samples[i])).toBe(97);
     expect(wet.mix).toBe(splitWet.mix);
+
+    // A zone panic can leave an independent harmony sounding. Cut only the primary, even if
+    // its articulators are still moving, and let a later strike sound through the same graph.
+    send({ type: "harmonyNote", contact: 17, f0: 330, expression: NEUTRAL_EXPRESSION });
+    for (let i = 0; i < 30; i++) block();
+    const clock = x.engine_clock(h);
+    send({ type: "silencePrimary" });
+    p.process([], [[output]]);
+    expect(x.engine_clock(h)).toBeGreaterThan(clock);
+    expect(Array.from(output)).toEqual(Array.from(prepared.harmonyOutput.slice(0, 128), (sample) => Math.fround(sample / 2)));
+    expect(output.some((sample) => Math.abs(sample) > 1e-5)).toBe(true);
+    expect(telemetry(harmony)[3]).toBeCloseTo(330, 0);
+    expect(telemetry(h)[5]).toBe(0);
+    send({ type: "harmonyRelease", contact: 17, immediate: true });
+    p.process([], [[output]]);
+    expect(output.every((sample) => sample === 0)).toBe(true);
+    send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, f0: 440, snap: true });
+    send({ type: "gate", level: 1 });
+    expect(pitch()).toBeCloseTo(440, 0);
+    send({ type: "silencePrimary" });
+    send({ type: "schedule", id: 17, gestures: gestures(90, 330), segments: [], end: 30, lead: 0.006, replace: true });
+    for (let i = 0; i < 80; i++) p.process([], [[output]]);
+    expect(output.some((sample) => Math.abs(sample) > 1e-5)).toBe(true);
+    expect(telemetry(h)[3]).toBeCloseTo(330, 0);
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
 });
@@ -659,9 +683,11 @@ describe("MIDI ownership", () => {
     f.plug("panic fixture");
     f.plug("ordinary fixture");
     const stopped: number[] = [];
+    const cut: (readonly number[])[] = [];
     const harmony: import("../src/ui/midi.ts").MidiHarmonyEvent[] = [];
     const ready = midi.connectMidi({
       noteOn: () => {}, noteOff: (note) => stopped.push(note), inputs: () => {},
+      zoneSoundOff: (notes) => cut.push(notes),
       harmonyPolicy: () => "play", harmony: (event) => harmony.push(event),
     });
     f.grant();
@@ -672,6 +698,7 @@ describe("MIDI ownership", () => {
       f.msg("panic fixture", 0x91, 60, 96);
       f.msg("panic fixture", 0x92, 60, 96);
       f.msg("panic fixture", 0x9e, 61, 96);
+      f.msg("panic fixture", 0x9d, 65, 96);
       f.msg("ordinary fixture", 0x91, 60, 96); // a co-owner on a different port
       f.msg("ordinary fixture", 0x93, 62, 96);
       const extra = harmony[0].contact;
@@ -684,12 +711,14 @@ describe("MIDI ownership", () => {
       f.msg("panic fixture", 0xb0, 120, 0);
       expect(harmony.at(-1)).toEqual({ type: "release", contact: extra, immediate: true });
       expect(stopped).toEqual([]);
+      expect(cut).toEqual([]); // the other input still owns the primary's pitch
       f.msg("panic fixture", 0xbf, 120, 0);
-      expect(stopped).toEqual([61]);
+      expect(stopped).toEqual([]);
+      expect(cut).toEqual([[61, 65]]);
       f.msg("ordinary fixture", 0xb1, 120, 0);
-      expect(stopped).toEqual([61, 60]);
+      expect(stopped).toEqual([60]);
       f.msg("ordinary fixture", 0x83, 62, 0);
-      expect(stopped).toEqual([61, 60, 62]);
+      expect(stopped).toEqual([60, 62]);
     } finally {
       midi.disconnectMidi();
     }

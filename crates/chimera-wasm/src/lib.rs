@@ -451,6 +451,13 @@ pub unsafe extern "C" fn engine_stop_speech(h: *mut Handle) {
 /// # Safety
 /// `h` must be a live handle.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_cut_human_voice(h: *mut Handle) {
+    handle!(h).engine.cut_human_voice();
+}
+
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn engine_release(h: *mut Handle, tag: f64) {
     handle!(h).engine.release(tag);
 }

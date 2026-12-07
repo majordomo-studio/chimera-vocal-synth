@@ -7,7 +7,7 @@ import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { sungHarmonyLead, singHarmonyOn, singHarmonyOff, singNoteOn, singNoteOff, expressSungNote, stopSinging, useSing } from "./singing.ts";
+import { sungHarmonyLead, singHarmonyOn, singHarmonyOff, singNoteOn, singNoteOff, singNotesSoundOff, expressSungNote, stopSinging, useSing } from "./singing.ts";
 import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 import { stopSpeaking } from "./speech.ts";
 import { connectMidi, discardMidiNotes, disconnectMidi, retireMidiHarmony, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus } from "./midi.ts";
@@ -550,6 +550,35 @@ export const useStore = create<State>((set, get) => ({
         get().noteOn(n, v, usesWebExpression(get().mode) ? expression : undefined, time);
       },
       noteOff,
+      zoneSoundOff: (notes) => {
+        const s = get();
+        if (!usesWebExpression(s.mode)) {
+          for (const note of notes) noteOff(note);
+          return;
+        }
+        const retired = new Set<number>();
+        for (const note of notes) {
+          if (!midiExpression.delete(note) || localKeys.has(note)) continue;
+          pressOf.delete(note);
+          retired.add(note);
+        }
+        if (!retired.size) return;
+        const previous = s.heldNotes.at(-1);
+        const heldNotes = s.heldNotes.filter((note) => !retired.has(note));
+        set({ heldNotes });
+        if (s.mode === "sing") {
+          singNotesSoundOff(retired, s.body, expressionOf);
+        } else if (previous !== undefined && retired.has(previous)) {
+          engine.silencePrimary();
+          const next = heldNotes.at(-1);
+          if (next === undefined) engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
+          else {
+            const f0 = pitchPlay(next, true);
+            set((current) => ({ source: { ...current.source, f0 } }));
+          }
+          updateGate(get());
+        }
+      },
       expression: (n, expression) => {
         if (!midiExpression.has(n)) return;
         midiExpression.set(n, expression);

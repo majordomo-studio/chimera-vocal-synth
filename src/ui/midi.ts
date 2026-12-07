@@ -23,6 +23,8 @@ export type MidiHarmonyEvent =
 export interface MidiHandlers {
   noteOn: (note: number, velocity: number, expression: NoteExpression, time: number) => void;
   noteOff: (note: number) => void;
+  /** Primary pitches whose last MIDI owner was retired by a manager's All Sounds Off. */
+  zoneSoundOff?: (notes: readonly number[]) => void;
   expression?: (note: number, values: NoteExpression) => void;
   damperEnabled?: () => boolean;
   /** Play may harmonize a held or sustained note. Sing names the physically held lead pitch. */
@@ -201,6 +203,8 @@ function press(port: Port, channel: number, note: number, velocity: number, time
 
 /** Keep one musical note even as the controlling physical contact changes. */
 function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immediate?: boolean): void {
+  const cut = immediate && handlers?.zoneSoundOff;
+  const stopped: number[] | undefined = cut ? [] : undefined;
   for (const [note, old] of owners) {
     if (onlyNote !== undefined && note !== onlyNote) continue;
     const previous = primary(old);
@@ -208,14 +212,17 @@ function retainWhere(keep: (owner: Owner) => boolean, onlyNote?: number, immedia
     const next = primary(kept);
     if (kept.length === 0) owners.delete(note);
     else if (kept.length !== old.length) owners.set(note, kept);
-    if (previous && !next) handlers?.noteOff(note);
-    else if (next && next !== previous) handlers?.expression?.(note, expressionOf(next));
+    if (previous && !next) {
+      if (stopped) stopped.push(note);
+      else handlers?.noteOff(note);
+    } else if (next && next !== previous) handlers?.expression?.(note, expressionOf(next));
     const extra = harmonyOwner;
     if (extra?.note === note && extra.owner.harmonyContact !== undefined && !kept.includes(extra.owner)) {
       harmonyOwner = undefined;
       handlers?.harmony?.({ type: "release", contact: extra.owner.harmonyContact, immediate });
     }
   }
+  if (cut && stopped?.length) cut(stopped);
 }
 
 /** Force interruption on panic, device removal or a channel changing its role. */
@@ -310,7 +317,7 @@ export function setMidiMpeFallbacksEnabled(enabled: boolean): void {
 function control(port: Port, channel: number, number: number, value: number): void {
   const state = port.channels[channel];
   if (number === 120) {
-    if (manager(port, channel) !== undefined) return; // All Sounds Off is a zone message in MPE.
+    if (manager(port, channel) !== undefined) return; // Keep the web instrument's manager panic convention.
     const zone = isManager(port, channel);
     retireWhere((owner) => owner.port === port && (owner.channel === channel || (zone && manager(port, owner.channel) === channel)), zone);
   } else if (number === 123) {

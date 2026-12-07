@@ -41,6 +41,9 @@ export class WasmVoice {
   stop(): void {
     this.x.engine_stop_speech(this.h);
   }
+  cutSound(): void {
+    this.x.engine_cut_human_voice(this.h);
+  }
   noteExpression(expression: NoteExpression, reset = false): void {
     this.x.engine_set_note_bend(this.h, expression.bend);
     this.x.engine_set_note_expression(this.h, expression.pressure, expression.slide, Number(reset));

@@ -45,6 +45,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
   private readonly x: Exports;
   private readonly h: number;
   private failed = false;
+  private primarySilenced = false;
   private telemetryOn = true;
   private blocks = 0;
   private load = 0;
@@ -213,6 +214,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     switch (m.type) {
       case "body":
         this.harmonyAnchor = undefined;
+        this.primarySilenced = false;
         x.engine_set_body(h, m.body.female, m.body.child);
         if (this.harmonyHandle) {
           this.stopHarmony(true);
@@ -250,6 +252,12 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         break;
       case "gate":
         x.engine_set_gate(h, m.level);
+        if (m.level > 0) this.primarySilenced = false;
+        break;
+      case "silencePrimary":
+        x.engine_cut_human_voice(h);
+        this.primarySilenced = true;
+        this.harmonyAnchor = undefined;
         break;
       case "telemetry":
         this.telemetryOn = m.enabled;
@@ -257,6 +265,7 @@ class ChimeraProcessor extends AudioWorkletProcessor {
       case "schedule": {
         // planning happened on the main thread; the engine shifts the gestures onto its clock
         const n = writeGestures(this.mem, x.engine_records(h), m.gestures, MAX_GESTURES);
+        if (n > 0) this.primarySilenced = false;
         const lead = m.lead ?? 0.03;
         const off = x.engine_schedule(h, n, lead, m.replace ? 1 : 0);
         const anchor = m.harmonyAnchor;
@@ -272,16 +281,19 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         x.engine_release(h, m.tag);
         break;
       case "beat": {
+        if (m.playing) this.primarySilenced = false;
         const n = m.steps ? writeSteps(this.mem, x.engine_records(h), m.steps) : 0;
         x.engine_set_beat(h, m.steps ? 1 : 0, n, m.bpm ?? NaN, m.swing ?? NaN, m.playing === undefined ? 2 : m.playing ? 1 : 0);
         break;
       }
       case "beatHit":
+        this.primarySilenced = false;
         writeSteps(this.mem, x.engine_records(h), [{ id: m.id, note: m.note, accent: m.accent }]);
         x.engine_beat_hit(h);
         break;
       case "creature":
         this.stopHarmony(true);
+        this.primarySilenced = false;
         this.creature = m.id === "human" ? (x.engine_set_human(h), null) : this.engineJson<CreatureInfo>("engine_set_creature", { id: m.id, params: m.params ?? {} });
         this.postReady();
         break;
@@ -332,7 +344,10 @@ class ChimeraProcessor extends AudioWorkletProcessor {
     const t0 = Date.now();
     try {
       const p = this.x.engine_render(this.h, ch0.length);
-      ch0.set(new Float32Array(this.mem, p, ch0.length));
+      // The model's moving walls can radiate after pressure is cleared. Suppress only
+      // the retired primary until a new sounding action is received.
+      if (this.primarySilenced) ch0.fill(0);
+      else ch0.set(new Float32Array(this.mem, p, ch0.length));
       this.mixHarmony(ch0);
     } catch (err) {
       ch0.fill(0);

@@ -342,6 +342,11 @@ export class AudioEngine {
     this.send({ type: "stopSpeech" });
   }
 
+  /** Immediately cut the primary Web MIDI voice. The independent harmony lane is untouched. */
+  silencePrimary(): void {
+    this.send({ type: "silencePrimary" });
+  }
+
   /** The output's RMS over the fast analyser's window (~40 ms); 0 before start(). */
   level(): number {
     const a = this.analyserFast;

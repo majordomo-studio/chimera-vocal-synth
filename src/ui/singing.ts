@@ -197,6 +197,7 @@ interface Sounding {
   /** the syllable whose vowel is sounding (a melisma keeps its parent's, for the coda) */
   syl: Syllable;
   tag: number;
+  velocity?: number;
   note: RollNote;
 }
 
@@ -288,7 +289,7 @@ function startNote(syl: Syllable, midi: number, velocity: number, body: BodyMix,
   });
   const breath = breathFor(velocity);
   for (const g of gs) if (g.targets.breath !== undefined) g.targets = { ...g.targets, breath: g.targets.breath * breath };
-  sounding = { midi, syl, tag, note: addNote(midi, t, text) };
+  sounding = { midi, syl, tag, velocity, note: addNote(midi, t, text) };
   const nucleus = chordTime === undefined ? undefined : heldNucleus(gs, tag);
   chordAnchor = nucleus === undefined || chordTime === undefined ? null : { voice: sounding, at: chordTime };
   engine.scheduleGestures(gs, undefined, nucleus === undefined ? undefined : { tag, nucleus });
@@ -419,6 +420,27 @@ export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: n
     return;
   }
   endCoda(s, body);
+}
+
+/** Abort a retired primary without a coda. Other held keys can keep singing the same vowel. */
+export function singNotesSoundOff(notes: ReadonlySet<number>, body: BodyMix, expressionOf: (note: number) => NoteExpression): void {
+  keys = keys.filter((note) => !notes.has(note));
+  const s = sounding;
+  if (!s || !notes.has(s.midi)) return;
+  engine.silencePrimary();
+  s.note.t1 = now();
+  sounding = null;
+  chordAnchor = null;
+  pendingCoda = null;
+  tails.length = 0;
+  exhalesLive = false;
+  const next = keys.at(-1);
+  if (next === undefined) {
+    engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
+    return;
+  }
+  engine.noteExpression(expressionOf(next), undefined, true);
+  startNote({ ...s.syl, onset: [] }, next, s.velocity ?? 96, body, s.note.text);
 }
 
 function endCoda(s: Sounding, body: BodyMix): void {

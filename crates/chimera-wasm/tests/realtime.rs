@@ -82,6 +82,10 @@ fn the_audio_thread_abi_does_not_allocate() {
         engine_set_beat(h, 0, 0, f64::NAN, f64::NAN, 0);
         engine_stop_speech(h);
         render(50);
+        engine_cut_human_voice(h);
+        render(1);
+        engine_set_gate(h, 1.0);
+        render(30);
         assert_eq!(allocs() - before, 0, "the human voice's audio path allocated");
 
         // a creature switch allocates; what follows must not (every creature)

@@ -376,6 +376,25 @@ impl HumanVoice {
         self.score.clear();
     }
 
+    /// Cut the current sound while retaining the voice clock, body and performer settings.
+    pub(crate) fn cut_sound(&mut self) {
+        self.cancel_score();
+        self.gate = 0.0;
+        self.gate_target = 0.0;
+        self.score_breath_hold = 0.0;
+        self.p_lung = 0.0;
+        self.p_lung_now = 0.0;
+        self.p_lung_step = 0.0;
+        self.lung_flow = 0.0;
+        self.airway.net.reset();
+        self.glottis.reset();
+        self.dec.clear_history();
+        self.dc_x = 0.0;
+        self.dc_y = 0.0;
+        self.lim_env = 0.0;
+        self.lim_hold = 0;
+    }
+
     /// breath/voice on (1) or off (0); intermediate values scale the pressure
     pub fn set_gate(&mut self, level: f64) {
         self.gate_target = clamp(level, 0.0, 1.5);

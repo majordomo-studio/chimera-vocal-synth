@@ -17,6 +17,7 @@ const midiToHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 const FS = 48000;
 let voice = new WasmVoice(FS);
+let primaryCuts = 0;
 /** what the worklet answers when a scheduled plan starts (singing.ts registers one at import) */
 let planned: (m: { type: "planned"; id: number; t0: number; end: number }) => void = () => {};
 type SungHarmony = Omit<Extract<ToWorklet, { type: "singHarmonyNote" }>, "type">;
@@ -38,6 +39,11 @@ const fakeEngine = {
   },
   release: (tag: number) => voice.release(tag),
   stopSpeech: () => voice.stop(),
+  silencePrimary: () => {
+    voice.cutSound();
+    primaryCuts++;
+  },
+  gate: (level: number) => voice.setGate(level),
   singHarmonyNote: (note: SungHarmony) => sharedSyllables.push(note),
 };
 let startAudio: () => void = () => {};
@@ -46,7 +52,7 @@ const engineStub = new Proxy(
     ...fakeEngine,
     start: () => new Promise<void>((r) => (startAudio = r)),
   } as Record<string, unknown>,
-  // every other engine call the store makes (volume, body, gate…) does nothing here
+  // every other engine call the store makes (volume, body…) does nothing here
   { get: (t, k) => (k in t ? t[k as string] : () => {}), set: (t, k, v) => ((t[k as string] = v), true) },
 );
 mock.module("../src/audio/AudioEngine.ts", () => ({ engine: engineStub }));
@@ -85,6 +91,90 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test.each(["play", "sing"] as const)("zone All Sounds Off immediately silences the primary in %s", async (mode) => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const port = {
+      id: "zone-primary", name: "Zone primary", state: "connected",
+      onmidimessage: null as ((event: { data: Uint8Array }) => void) | null,
+    };
+    const otherPort = { ...port, id: "ordinary", name: "Ordinary" };
+    const previous = Object.getOwnPropertyDescriptor(navigator, "requestMIDIAccess");
+    Object.defineProperty(navigator, "requestMIDIAccess", {
+      configurable: true,
+      value: async () => ({ inputs: new Map([[port.id, port], [otherPort.id, otherPort]]), onstatechange: null }),
+    });
+    const send = (...bytes: number[]) => port.onmidimessage?.({ data: Uint8Array.from(bytes) });
+    const ordinary = (...bytes: number[]) => otherPort.onmidimessage?.({ data: Uint8Array.from(bytes) });
+    const state = useStore.getState;
+    stopSinging();
+    voice = new WasmVoice(FS);
+    primaryCuts = 0;
+    useStore.setState({ started: true, mode, body: MALE, hold: false, heldNotes: [] });
+    try {
+      useSing.getState().setLyrics("land now");
+      state().setMidi(true);
+      await Promise.resolve();
+      send(0xb0, 101, 0);
+      send(0xb0, 100, 6);
+      send(0xb0, 6, 2);
+      send(0xb0, 64, 127);
+      send(0x91, 57, 96);
+      const audible = run(0.24);
+      expect(median(audible.late(audible.rms))).toBeGreaterThan(1e-4);
+      send(0x81, 57, 0);
+      send(0xb1, 120, 0);
+      expect(state().heldNotes).toEqual([57]);
+      expect(primaryCuts).toBe(0);
+      send(0xb0, 120, 0);
+      expect(state().heldNotes).toEqual([]);
+      expect(primaryCuts).toBe(1);
+      if (mode === "sing") expect(gesturesOf()).toEqual([]);
+      else expect(run(128 / FS).rms[0]).toBe(0);
+      send(0xb0, 64, 0);
+
+      useSing.getState().setLyrics("cats land now");
+      ordinary(0x95, 60, 96);
+      send(0x91, 57, 74);
+      run(0.24);
+      const cursor = useSing.getState().cursor;
+      const breath = gesturesOf().filter((g) => g.targets.breath !== undefined).at(-1)?.targets.breath;
+      send(0xb0, 120, 0);
+      expect(state().heldNotes).toEqual([60]);
+      expect(primaryCuts).toBe(2);
+      expect(useSing.getState().cursor).toBe(cursor);
+      if (mode === "sing") {
+        expect(gesturesOf().some((g) => g.label === "l" || g.label === "n")).toBe(false);
+        expect(gesturesOf().filter((g) => g.targets.breath !== undefined).at(-1)?.targets.breath).toBe(breath);
+      }
+      const survivor = run(0.3);
+      expect(Math.abs(cents(median(survivor.late(survivor.f0)), 60))).toBeLessThan(20);
+      expect(median(survivor.late(survivor.rms))).toBeGreaterThan(1e-4);
+      ordinary(0xb5, 120, 0);
+      expect(state().heldNotes).toEqual([]);
+      expect(primaryCuts).toBe(2);
+      if (mode === "sing") expect(gesturesOf().some((g) => g.label === "n")).toBe(true);
+
+      send(0x91, 62, 96);
+      ordinary(0x95, 62, 96); // same-pitch MIDI owner on another input
+      send(0xb0, 120, 0);
+      expect(state().heldNotes).toEqual([62]);
+      expect(primaryCuts).toBe(2);
+      ordinary(0x85, 62, 0);
+      send(0x91, 64, 96);
+      state().noteOn(64); // same-pitch screen or typing key
+      send(0xb0, 120, 0);
+      expect(state().heldNotes).toEqual([64]);
+      expect(primaryCuts).toBe(2);
+      state().noteOff(64);
+      expect(state().heldNotes).toEqual([]);
+    } finally {
+      state().setMidi(false);
+      stopSinging();
+      if (previous) Object.defineProperty(navigator, "requestMIDIAccess", previous);
+      else Reflect.deleteProperty(navigator, "requestMIDIAccess");
+    }
+  });
+
   test.each([["cats", "k", "s"], ["land", "l", "n"]])("a chord on %s shares a vowel and ends with one coda", async (word, onset, coda) => {
     const { useStore } = await import("../src/ui/store.ts");
     const port = {
