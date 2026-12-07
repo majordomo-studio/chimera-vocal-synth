@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../store.ts";
-import { midiSupported } from "../midi.ts";
+import { midiSupported, setMidiMpeFallback, type MidiInputStatus, type MidiMpeFallback } from "../midi.ts";
 import { nearestBody, type BodyMix } from "../body.ts";
 import { ensureDictionary, useSing } from "../singing.ts";
+import { Menu } from "./Controls.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 
 /** Computer-keyboard layout: two rows like a piano (A W S E D F T G Y H U J K O L P ;). */
@@ -24,6 +25,11 @@ export function PerformanceKeys() {
   const pitch = useStore((s) => s.source.f0);
   const bass = useStore((s) => s.bassNote);
   const next = useSing((s) => (s.playing ? null : (s.syllables[s.cursor]?.text ?? null)));
+  const mode = useStore((s) => s.mode);
+  const midi = useStore((s) => s.midi);
+  const [mpeOpen, setMpeOpen] = useState(false);
+  const mpeSettingsId = useId();
+  const hasMpeSettings = (mode === "play" || mode === "sing") && midi.status === "on" && midi.inputs.length > 0;
   useEffect(ensureDictionary, []);
 
   return (
@@ -36,11 +42,45 @@ export function PerformanceKeys() {
           <span className="key-readout">Bass · Hum note {midiNoteName(bass)}</span>
           {next && <span className="key-readout">Next: {next}</span>}
           <MidiButton />
+          {hasMpeSettings && (
+            <Chip className="midi-chip" toggle={false} on={mpeOpen} aria-expanded={mpeOpen} aria-controls={mpeSettingsId}
+                  onClick={() => setMpeOpen(!mpeOpen)}>MPE setup</Chip>
+          )}
         </>
       }
     >
+      {hasMpeSettings && <MpeSettings id={mpeSettingsId} hidden={!mpeOpen} inputs={midi.inputs} />}
       <Keys keyCount={49} showLabels />
     </Screen>
+  );
+}
+
+const MPE_FALLBACKS: { value: MidiMpeFallback; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "lower", label: "MPE Lower" },
+  { value: "upper", label: "MPE Upper" },
+];
+
+function MpeSettings({ id, hidden, inputs }: { id: string; hidden: boolean; inputs: MidiInputStatus[] }) {
+  return (
+    <div id={id} className="mpe-settings" role="group" aria-label="MPE setup" hidden={hidden}>
+      <p>Choose a zone if your keyboard does not announce it. Auto uses your keyboard’s settings.</p>
+      <ul>
+        {inputs.map(({ id, name, fallback, deviceZone }) => {
+          const zones = [];
+          if (deviceZone?.lower) zones.push(`Lower: ${deviceZone.lower}`);
+          if (deviceZone?.upper) zones.push(`Upper: ${deviceZone.upper}`);
+          return (
+            <li key={id}>
+              <span>{name}</span>
+              {deviceZone ? <output>{zones.join(" · ") || "MPE off"} (from keyboard)</output> : (
+                <Menu label={`MPE zone for ${name}`} value={fallback} options={MPE_FALLBACKS} onChange={(zone) => setMidiMpeFallback(id, zone)} />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -175,7 +215,7 @@ export function MidiButton() {
         ? "Blocked by the browser"
         : on
           ? midi.inputs.length
-            ? midi.inputs.join(", ")
+            ? midi.inputs.map(({ name }) => name).join(", ")
             : "Plug one in"
           : "Off";
   return (

@@ -8,6 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { wasmModule, WasmVoice } from "./harness.ts";
 import { NEUTRAL_EXPRESSION, type NoteExpression } from "../src/wasm/types.ts";
 import { fromUtf8 } from "../src/wasm/wire.ts";
+import type { MidiInputStatus } from "../src/ui/midi.ts";
 
 describe("worklet ordering", () => {
   test("a note scheduled right after a body change plays on the new voice; a stop cancels what came before it", async () => {
@@ -146,7 +147,11 @@ describe("MIDI ownership", () => {
     f.plug("B");
     const log: string[] = [];
     let names: string[] = [];
-    const h = { noteOn: (n: number) => log.push(`on ${n}`), noteOff: (n: number) => log.push(`off ${n}`), inputs: (x: string[]) => (names = x) };
+    const h = {
+      noteOn: (n: number) => log.push(`on ${n}`),
+      noteOff: (n: number) => log.push(`off ${n}`),
+      inputs: (x: MidiInputStatus[]) => (names = x.map(({ name }) => name)),
+    };
     const c = midi.connectMidi(h);
     void midi.connectMidi(h); // a second click while the browser is asking
     expect(f.requests()).toBe(1);
@@ -168,13 +173,142 @@ describe("MIDI ownership", () => {
     // disconnect while the browser is still asking: the late grant must not connect
     const g2 = fakeMidi();
     g2.plug("C");
-    let late: string[] | null = null;
+    let late: MidiInputStatus[] | null = null;
     const pending = midi.connectMidi({ ...h, inputs: (x) => (late = x) });
     midi.disconnectMidi();
     g2.grant();
     await pending;
     expect(late).toBeNull();
     expect(g2.access.inputs.get("C")!.onmidimessage).toBeNull();
+  });
+
+  test("a fallback is per input, respects manager damper and yields atomically to the first valid announcement", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    const id = "fallback A";
+    f.plug(id);
+    f.plug("fallback B");
+    let inputs: MidiInputStatus[] = [];
+    const starts = new Map<number, number>();
+    const bends = new Map<number, number>();
+    const stops: number[] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, _velocity, { bend }) => starts.set(note, bend),
+      noteOff: (note) => stops.push(note),
+      expression: (note, { bend }) => bends.set(note, bend),
+      damperEnabled: () => true,
+      inputs: (value) => (inputs = value),
+    });
+    f.grant();
+    await pending;
+    try {
+      f.msg(id, 0xe1, 0, 96);
+      f.msg(id, 0x91, 59, 96);
+      expect(starts.get(59)).toBe(1); // ordinary channel, unless the user opts in
+      expect(inputs.map(({ fallback }) => fallback)).toEqual(["auto", "auto"]);
+      midi.setMidiMpeFallback(id, "lower");
+      expect(stops).toEqual([59]);
+      expect(inputs.map(({ fallback }) => fallback)).toEqual(["lower", "auto"]);
+
+      f.msg(id, 0xe0, 0, 96);
+      f.msg(id, 0xe1, 0, 96);
+      f.msg(id, 0x91, 60, 96);
+      f.msg(id, 0x95, 61, 96);
+      f.msg(id, 0x91, 62, 96);
+      f.msg("fallback B", 0xe1, 0, 96);
+      f.msg("fallback B", 0x91, 63, 96);
+      expect(starts.get(60)).toBe(25);
+      expect(starts.get(63)).toBe(1);
+      f.msg(id, 0xb0, 64, 127);
+      f.msg(id, 0xb1, 64, 127); // ignored: manager alone owns the pedal
+      f.msg(id, 0x81, 62, 0);
+      expect(stops).toEqual([59]);
+      f.msg(id, 0xb0, 64, 0);
+      expect(stops).toEqual([59, 62]);
+
+      f.rpn(id, 0, 6, 16); // out of range
+      f.rpn(id, 1, 6, 2); // member channel
+      expect(inputs[0].deviceZone).toBeUndefined();
+      f.rpn(id, 1, 0, 12);
+      expect(bends.get(60)).toBe(7);
+      f.rpn(id, 0, 6, 2);
+      expect(inputs[0].deviceZone).toEqual({ lower: 2, upper: 0 });
+      expect(stops).toEqual([59, 62, 61]); // channel 2 and the independent keyboard keep their notes
+      expect(bends.get(60)).toBe(25); // the announcement restored the specified default range
+      midi.setMidiMpeFallback(id, "upper");
+      expect(inputs[0].fallback).toBe("lower");
+      f.rpn(id, 0, 6, 0);
+      expect(inputs[0].deviceZone).toEqual({ lower: 0, upper: 0 });
+      expect(stops).toEqual([59, 62, 61, 60]);
+      f.msg(id, 0xe1, 0, 96);
+      f.msg(id, 0x91, 64, 96);
+      expect(starts.get(64)).toBe(1);
+    } finally {
+      // Replug to observe the fallback again, then clear the page's test preference.
+      f.plug(id);
+      f.access.onstatechange!();
+      midi.setMidiMpeFallback(id, "auto");
+      midi.disconnectMidi();
+    }
+  });
+
+  test("upper fallback follows a reconnected input and is suspended outside Play and Sing", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    const id = "upper fallback";
+    f.plug(id);
+    let inputs: MidiInputStatus[] = [];
+    const starts = new Map<number, number>();
+    const stops: number[] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, _velocity, { bend }) => starts.set(note, bend),
+      noteOff: (note) => stops.push(note),
+      inputs: (value) => (inputs = value),
+    });
+    f.grant();
+    await pending;
+    try {
+      midi.setMidiMpeFallback(id, "upper");
+      f.msg(id, 0xef, 0, 96);
+      f.msg(id, 0xee, 0, 96);
+      f.msg(id, 0x9e, 67, 96);
+      expect(starts.get(67)).toBe(25);
+      const late = f.access.inputs.get(id)!.onmidimessage!;
+      f.plug(id);
+      f.access.onstatechange!();
+      late({ data: Uint8Array.of(0x9e, 68, 96) });
+      expect(starts.has(68)).toBe(false);
+      expect(stops).toEqual([67]);
+      expect(inputs[0].fallback).toBe("upper");
+      f.msg(id, 0xee, 0, 96);
+      f.msg(id, 0x9e, 69, 96);
+      expect(starts.get(69)).toBe(24); // the old manager control was reset on reconnect
+
+      midi.discardMidiNotes(); // mode switch clears notes before changing the protocol fallback
+      midi.setMidiMpeFallbacksEnabled(false);
+      f.msg(id, 0xef, 0, 96);
+      f.msg(id, 0xee, 0, 96);
+      f.msg(id, 0x9e, 70, 96);
+      expect(starts.get(70)).toBe(1);
+      f.msg(id, 0xbf, 120, 0);
+      expect(stops).toEqual([67]);
+      f.msg(id, 0x8e, 70, 0);
+      expect(stops).toEqual([67, 70]);
+
+      midi.setMidiMpeFallbacksEnabled(true);
+      f.msg(id, 0xee, 0, 96);
+      f.msg(id, 0x9e, 71, 96);
+      expect(starts.get(71)).toBe(24);
+      f.rpn(id, 0, 6, 1); // an announcement for the opposite side replaces the whole fallback
+      expect(inputs[0].deviceZone).toEqual({ lower: 1, upper: 0 });
+      expect(stops).toEqual([67, 70, 71]);
+    } finally {
+      midi.setMidiMpeFallbacksEnabled(true);
+      f.plug(id);
+      f.access.onstatechange!();
+      midi.setMidiMpeFallback(id, "auto");
+      midi.disconnectMidi();
+    }
   });
 
   test("pitch follows the owning port, channel and manager, including when two inputs hold one note", async () => {

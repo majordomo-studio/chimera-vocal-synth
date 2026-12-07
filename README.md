@@ -33,6 +33,11 @@ for tests and the `chimera` CLI.
   the zone's controls. Pressure raises the breath and slide moves brightness.
   A MIDI damper pedal holds released keys in Play and Sing. In MPE, the zone's manager
   channel controls its pedal.
+  Once MIDI is connected, open **MPE setup** above the keys and choose **MPE Lower** or
+  **MPE Upper** for a keyboard that did not announce its zone. This applies to that input
+  for the current page, including if it reconnects. The fallback uses one manager and 15
+  members with standard bend ranges of ±2 and ±48 semitones respectively. The keyboard can
+  set different ranges via MIDI. If it announces its zone, that configuration takes over.
 - **Speak**: English text (CMUdict with a letter-to-sound fallback), Turkish or Finnish text
   (EN/TR/FI) or IPA, turned into gestures and prosody, with the gestural score and a consonant chart on screen.
   In IPA mode a notice under the box lists the symbols and marks the voice doesn't say

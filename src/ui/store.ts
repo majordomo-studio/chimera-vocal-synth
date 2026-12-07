@@ -10,7 +10,7 @@ import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "..
 import { singNoteOn, singNoteOff, expressSungNote, stopSinging } from "./singing.ts";
 import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 import { stopSpeaking } from "./speech.ts";
-import { connectMidi, discardMidiNotes, disconnectMidi, type MidiStatus } from "./midi.ts";
+import { connectMidi, discardMidiNotes, disconnectMidi, setMidiMpeFallbacksEnabled, type MidiInputStatus, type MidiStatus } from "./midi.ts";
 
 export type Mode = "play" | "speak" | "sing" | "bestiary" | "beatbox";
 
@@ -93,7 +93,7 @@ interface State {
   /** a key went down (velocity 1..127; the on-screen keys send 96) */
   noteOn: (midi: number, velocity?: number, expression?: NoteExpression) => void;
   noteOff: (midi: number, fromMIDI?: boolean) => void;
-  midi: { status: MidiStatus; inputs: string[] };
+  midi: { status: MidiStatus; inputs: MidiInputStatus[] };
   setMidi: (on: boolean) => void;
   setView: (v: Partial<ViewOptions>) => void;
 }
@@ -212,6 +212,7 @@ export const useStore = create<State>((set, get) => ({
     }
     session++;
     discardMidiNotes();
+    setMidiMpeFallbacksEnabled(usesWebExpression(m));
     midiExpression.clear();
     localKeys.clear();
     if (prev === "play") engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
@@ -509,7 +510,7 @@ export const useStore = create<State>((set, get) => ({
         refreshNoteExpression(get(), n);
       },
       damperEnabled: () => usesWebExpression(get().mode),
-      inputs: (names) => set({ midi: { status: "on", inputs: names } }),
+      inputs: (inputs) => set({ midi: { status: "on", inputs } }),
     }).catch(() => {
       if (get().midi.status === "connecting") set({ midi: { status: "denied", inputs: [] } });
     });

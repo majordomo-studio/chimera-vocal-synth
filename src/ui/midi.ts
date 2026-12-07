@@ -6,14 +6,22 @@ import { inPlugin } from "../audio/pluginBridge.ts";
 import type { NoteExpression } from "../wasm/types.ts";
 
 export type MidiStatus = "off" | "connecting" | "on" | "unsupported" | "denied";
+export type MidiMpeFallback = "auto" | "lower" | "upper";
+
+export interface MidiInputStatus {
+  id: string;
+  name: string;
+  fallback: MidiMpeFallback;
+  deviceZone?: { lower: number; upper: number };
+}
 
 export interface MidiHandlers {
   noteOn: (note: number, velocity: number, expression: NoteExpression) => void;
   noteOff: (note: number) => void;
   expression?: (note: number, values: NoteExpression) => void;
   damperEnabled?: () => boolean;
-  /** names of the connected inputs (on every change) */
-  inputs: (names: string[]) => void;
+  /** Connected inputs and their current zone configuration. */
+  inputs: (inputs: MidiInputStatus[]) => void;
 }
 
 /** The plugin gets its MIDI from the host. */
@@ -34,6 +42,7 @@ interface Port {
   channels: Channel[];
   lower: number;
   upper: number;
+  reported: boolean;
 }
 
 interface NoteControls {
@@ -58,6 +67,8 @@ let pending: Promise<void> | null = null;
 let generation = 0;
 const ports = new Map<string, Port>();
 const owners = new Map<number, Owner[]>();
+const fallbacks = new Map<string, MidiMpeFallback>();
+let fallbacksEnabled = true; // Play and Sing use MPE expression.
 
 const channelState = (): Channel => ({ wheel: 8192, pressure: 0, slide: 64, damper: false, rpnMSB: 127, rpnLSB: 127 });
 
@@ -179,13 +190,10 @@ function releaseDamper(port: Port): void {
   retireWhere((owner) => owner.port === port && owner.sustained !== undefined && !damperDown(owner));
 }
 
-function setZone(port: Port, channel: number, count: number): void {
-  if ((channel !== 0 && channel !== 15) || count > 15) return;
+function applyZones(port: Port, lower: number, upper: number, resetManager?: number): void {
   const previous = port.channels.map((_, i) => role(port, i));
-  const side = channel === 0 ? "lower" : "upper";
-  const other = channel === 0 ? "upper" : "lower";
-  port[side] = count;
-  if (count > 0) port[other] = Math.min(port[other], Math.max(0, 14 - count));
+  port.lower = lower;
+  port.upper = upper;
   const changed = new Set<number>();
   for (const [i, old] of previous.entries()) {
     if (role(port, i) !== old) {
@@ -193,10 +201,59 @@ function setZone(port: Port, channel: number, count: number): void {
       changed.add(i);
     }
     // A repeated configuration also restores the named zone's bend ranges.
-    if (i === channel || manager(port, i) === channel) port.channels[i].range = undefined;
+    if (resetManager !== undefined && (i === resetManager || manager(port, i) === resetManager)) {
+      port.channels[i].range = undefined;
+    }
   }
   if (changed.size) retireWhere((owner) => owner.port === port && changed.has(owner.channel));
   updateExpression(port);
+}
+
+function publishInputs(): void {
+  handlers?.inputs(Array.from(ports.values(), ({ input, reported, lower, upper }) => ({
+    id: input.id,
+    name: input.name || "MIDI keyboard",
+    fallback: fallbacks.get(input.id) ?? "auto",
+    deviceZone: reported ? { lower, upper } : undefined,
+  })));
+}
+
+function setZone(port: Port, channel: number, count: number): void {
+  if ((channel !== 0 && channel !== 15) || count > 15) return;
+  // The first real announcement replaces the fallback atomically. Later messages can add a second zone.
+  const available = Math.max(0, 14 - count);
+  const other = port.reported ? (channel === 0 ? port.upper : port.lower) : 0;
+  const otherCount = count > 0 ? Math.min(other, available) : other;
+  const lower = channel === 0 ? count : otherCount;
+  const upper = channel === 15 ? count : otherCount;
+  const changed = !port.reported || lower !== port.lower || upper !== port.upper;
+  port.reported = true;
+  applyZones(port, lower, upper, channel);
+  if (changed) publishInputs();
+}
+
+function applyFallback(port: Port): void {
+  if (port.reported) return;
+  const fallback = fallbacksEnabled ? fallbacks.get(port.input.id) : undefined;
+  applyZones(port, fallback === "lower" ? 15 : 0, fallback === "upper" ? 15 : 0);
+}
+
+export function setMidiMpeFallback(id: string, fallback: MidiMpeFallback): void {
+  const port = ports.get(id);
+  if (!port || port.reported || (fallbacks.get(id) ?? "auto") === fallback) return;
+  if (fallback === "auto") fallbacks.delete(id);
+  else fallbacks.set(id, fallback);
+  applyFallback(port);
+  publishInputs();
+}
+
+/** Browser fallback zones are available only in modes that use Web MIDI expression. */
+export function setMidiMpeFallbacksEnabled(enabled: boolean): void {
+  if (fallbacksEnabled === enabled) return;
+  fallbacksEnabled = enabled;
+  for (const port of ports.values()) {
+    if (fallbacks.has(port.input.id)) applyFallback(port);
+  }
 }
 
 function control(port: Port, channel: number, number: number, value: number): void {
@@ -282,16 +339,15 @@ function attach(a: MIDIAccess): void {
     retired.add(port);
   }
   if (retired.size) retireWhere((owner) => retired.has(owner.port));
-  const names: string[] = [];
   a.inputs.forEach((input) => {
     if (input.state === "disconnected") return;
-    names.push(input.name || "MIDI keyboard");
     if (ports.has(input.id)) return;
-    const port: Port = { input, lower: 0, upper: 0, channels: Array.from({ length: 16 }, channelState) };
+    const port: Port = { input, lower: 0, upper: 0, reported: false, channels: Array.from({ length: 16 }, channelState) };
     ports.set(input.id, port);
+    applyFallback(port);
     input.onmidimessage = (message) => receive(port, message);
   });
-  handlers?.inputs(names);
+  publishInputs();
 }
 
 /** Ask for MIDI access and listen (one request at a time; resolves when connected). */

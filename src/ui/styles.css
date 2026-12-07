@@ -1939,6 +1939,30 @@ button.primary.large {
   color: white;
 }
 
+.mpe-settings {
+  align-self: flex-end;
+  width: min(100%, 34rem);
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #d5d2cc;
+  background: #e7e5e2;
+  color: #262b2b;
+  font: 500 12px system-ui, sans-serif;
+}
+
+.mpe-settings p { margin: 0 0 6px; }
+.mpe-settings ul { margin: 0; padding: 0; list-style: none; }
+.mpe-settings li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+.mpe-settings li + li { margin-top: 4px; }
+.mpe-settings .menu { justify-self: start; max-width: 100%; }
+.mpe-settings .menu select { max-width: 100%; }
+
 .wall > .performance-keys {
   grid-area: auto;
   grid-column: 1 / -1;
