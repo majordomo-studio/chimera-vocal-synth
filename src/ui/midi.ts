@@ -247,8 +247,11 @@ function damperDown({ port, channel }: Owner): boolean {
 }
 
 function release(port: Port, channel: number, onlyNote?: number): void {
+  // Manager All Notes Off releases the zone. A key-up always addresses its own channel.
+  const wholeZone = onlyNote === undefined && isManager(port, channel);
   retainWhere((owner) => {
-    if (owner.port !== port || owner.channel !== channel || owner.sustained) return true;
+    if (owner.port !== port || owner.sustained) return true;
+    if (owner.channel !== channel && !(wholeZone && manager(port, owner.channel) === channel)) return true;
     if (!damperDown(owner)) return false;
     owner.sustained = noteControls(owner);
     return true;

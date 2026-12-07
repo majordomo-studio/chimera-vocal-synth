@@ -431,7 +431,7 @@ describe("Sing mode, live keys", () => {
     stopSinging();
   });
 
-  test("Web MIDI damper keeps a bent vowel and releases its coda without repeating the lyric", async () => {
+  test.each(["Note Off", "manager All Notes Off"])("Web MIDI damper keeps a bent vowel and its coda after %s", async (releaseMessage) => {
     const { useStore } = await import("../src/ui/store.ts");
     const port = {
       id: "pedal-keyboard", name: "Pedal keyboard", state: "connected",
@@ -468,7 +468,8 @@ describe("Sing mode, live keys", () => {
       send(0x91, 48, 96); // the same pitch starts fresh in Sing
       expect(useSing.getState().cursor).toBe(1);
       run(0.25);
-      send(0x81, 48, 0);
+      if (releaseMessage === "Note Off") send(0x81, 48, 0);
+      else send(0xb0, 123, 0);
       send(0xe1, 0, 64); // channel state for the next physical note
       const held = run(0.25);
       expect(state().heldNotes).toEqual([48]);

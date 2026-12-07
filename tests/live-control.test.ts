@@ -914,4 +914,93 @@ describe("MIDI ownership", () => {
       midi.disconnectMidi();
     }
   });
+
+  test("manager All Notes Off releases its zone without retriggering a surviving same-pitch contact", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("dual zone");
+    f.plug("other input");
+    const starts: number[] = [];
+    const releases: number[] = [];
+    const bends = new Map<number, number>();
+    const pending = midi.connectMidi({
+      noteOn: (note) => starts.push(note),
+      noteOff: (note) => releases.push(note),
+      expression: (note, { bend }) => bends.set(note, bend),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("dual zone", 0, 6, 2);
+      f.rpn("dual zone", 15, 6, 2);
+      f.msg("dual zone", 0x91, 60, 96);
+      f.msg("dual zone", 0x92, 62, 96);
+      f.msg("dual zone", 0x90, 63, 96);
+      f.msg("dual zone", 0x9e, 64, 96);
+      f.msg("dual zone", 0x95, 65, 96);
+      f.msg("other input", 0xe1, 0, 96);
+      f.msg("other input", 0x91, 60, 96);
+
+      f.msg("dual zone", 0xb0, 123, 0);
+      expect(releases).toEqual([62, 63]);
+      expect(bends.get(60)).toBe(1);
+      expect(starts).toEqual([60, 62, 63, 64, 65]);
+      f.msg("dual zone", 0x81, 60, 0);
+      f.msg("dual zone", 0x82, 62, 0);
+      f.msg("dual zone", 0xbf, 123, 0);
+      f.msg("dual zone", 0xb5, 123, 0);
+      f.msg("other input", 0x81, 60, 0);
+      expect(releases).toEqual([62, 63, 64, 65, 60]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("manager All Notes Off holds both bent voices under damper and releases them normally on lift", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("controller");
+    const releases: number[] = [];
+    const bends = new Map<number, number>();
+    const harmony: import("../src/ui/midi.ts").MidiHarmonyEvent[] = [];
+    const pending = midi.connectMidi({
+      noteOn: () => {},
+      noteOff: (note) => releases.push(note),
+      expression: (note, { bend }) => bends.set(note, bend),
+      inputs: () => {},
+      harmonyPolicy: () => "play",
+      harmony: (event) => harmony.push(event),
+      damperEnabled: () => true,
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("controller", 0, 6, 2);
+      f.rpn("controller", 15, 6, 2);
+      f.msg("controller", 0x91, 60, 96);
+      f.msg("controller", 0x92, 64, 96);
+      f.msg("controller", 0x9e, 71, 96);
+      const extra = harmony[0]?.contact;
+      expect(harmony[0]).toMatchObject({ type: "strike", note: 64 });
+      f.msg("controller", 0xe1, 0, 96); // +24 semitones on the first finger
+      f.msg("controller", 0xe2, 0, 32); // -24 semitones on the second
+      f.msg("controller", 0xb0, 64, 127);
+      f.msg("controller", 0xb0, 123, 0);
+      f.msg("controller", 0xe1, 0, 64);
+      f.msg("controller", 0xe2, 0, 64);
+      f.msg("controller", 0xe0, 0, 96); // manager +1 reaches both pedal-held voices
+      expect(releases).toEqual([]);
+      expect(bends.get(60)).toBe(25);
+      expect(harmony.at(-1)).toMatchObject({ type: "expression", contact: extra, expression: { bend: -23 } });
+
+      f.msg("controller", 0xb0, 64, 0);
+      expect(releases).toEqual([60]);
+      expect(harmony.at(-1)).toEqual({ type: "release", contact: extra, immediate: undefined });
+      f.msg("controller", 0x8e, 71, 0);
+      expect(releases).toEqual([60, 71]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
 });
