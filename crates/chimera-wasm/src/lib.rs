@@ -38,7 +38,7 @@ use chimera::anatomy::human::{ArticPatch, BodyMix, N_ARTIC};
 use chimera::control::score::{Gesture, Label, N_CONTROL, Targets};
 use chimera::engine::{Engine, MAX_SCHEDULE};
 use chimera::phonetics::beatbox::{BeatStep, MAX_BEAT_STEPS};
-use chimera::voice::human_voice::{SourcePatch, TELE_LABELS, VoiceTelemetry};
+use chimera::voice::human_voice::{DEFAULT_SOURCE, SourcePatch, TELE_LABELS, VoiceTelemetry};
 
 pub const GESTURE_RECORD: usize = 272;
 pub const STEP_RECORD: usize = 48;
@@ -115,9 +115,117 @@ pub fn write_gesture(g: &Gesture, b: &mut [u8]) {
 
 // ------------------------------------------------------------------ the engine (audio thread)
 
+// Match the native instrument's pressure depth, brightness depth and 12 ms glide.
+// The two base values remain the user's dials, independently of note expression.
+const EXPRESSION_STEP: usize = 64;
+
+#[derive(Clone, Copy)]
+struct Tone {
+    pressure: f64,
+    brightness: f64,
+}
+
+impl Tone {
+    fn patch(self) -> SourcePatch {
+        SourcePatch {
+            pressure: Some(self.pressure),
+            brightness: Some(self.brightness),
+            ..Default::default()
+        }
+    }
+}
+
+struct NoteExpression {
+    base: Tone,
+    current: Tone,
+    pressure: f64,
+    slide: f64,
+    moving: bool,
+    remaining: usize,
+    weight: f64,
+}
+
+impl NoteExpression {
+    fn new(sample_rate: f64) -> Self {
+        let base = Tone { pressure: DEFAULT_SOURCE.pressure, brightness: DEFAULT_SOURCE.brightness };
+        Self {
+            base, current: base, pressure: 0.0, slide: 0.0, moving: false, remaining: 0,
+            weight: 1.0 - chimera::math::exp(-(EXPRESSION_STEP as f64 / sample_rate) / 0.012),
+        }
+    }
+
+    fn active(&self) -> bool {
+        self.moving || self.pressure != 0.0 || self.slide != 0.0
+    }
+
+    fn queue(&mut self) {
+        if !self.moving {
+            self.moving = true;
+            self.remaining = 0;
+        }
+    }
+
+    fn authored(&mut self, patch: &mut SourcePatch) {
+        if patch.pressure.is_none() && patch.brightness.is_none() {
+            return;
+        }
+        self.base.pressure = patch.pressure.unwrap_or(self.base.pressure);
+        self.base.brightness = patch.brightness.unwrap_or(self.base.brightness);
+        if self.active() {
+            // Blend dial edits with the current expression, on the same render clock.
+            patch.pressure = None;
+            patch.brightness = None;
+            self.queue();
+        } else {
+            self.current = self.base;
+        }
+    }
+
+    fn goal(&self) -> Tone {
+        Tone {
+            pressure: if self.pressure == 0.0 {
+                self.base.pressure
+            } else {
+                (self.base.pressure * (1.0 + 0.75 * self.pressure)).min(22.0)
+            },
+            brightness: if self.slide == 0.0 {
+                self.base.brightness
+            } else {
+                (self.base.brightness + self.slide).clamp(0.0, 1.0)
+            },
+        }
+    }
+
+    fn step(&mut self, engine: &mut Engine) {
+        let goal = self.goal();
+        let pressure = goal.pressure - self.current.pressure;
+        let brightness = goal.brightness - self.current.brightness;
+        if pressure.abs() < 0.01 && brightness.abs() < 0.001 {
+            self.current = goal;
+            self.moving = false;
+        } else {
+            self.current.pressure += pressure * self.weight;
+            self.current.brightness += brightness * self.weight;
+        }
+        engine.set_source(&self.current.patch());
+    }
+
+    fn reset(&mut self, engine: &mut Engine) {
+        if !self.active() {
+            return;
+        }
+        self.pressure = 0.0;
+        self.slide = 0.0;
+        self.current = self.base;
+        self.moving = false;
+        engine.set_source(&self.base.patch());
+    }
+}
+
 /// An engine and the buffers JavaScript reads and writes.
 pub struct Handle {
     engine: Engine,
+    expression: NoteExpression,
     out: Vec<f32>,
     /// MAX_SCHEDULE gesture records written by JS before `engine_schedule`
     records: Vec<u8>,
@@ -138,6 +246,7 @@ pub struct Handle {
 pub extern "C" fn engine_new(sample_rate: f64) -> *mut Handle {
     let mut h = Box::new(Handle {
         engine: Engine::new(sample_rate),
+        expression: NoteExpression::new(sample_rate),
         out: vec![0.0; MAX_RENDER],
         records: vec![0u8; MAX_SCHEDULE * GESTURE_RECORD],
         gestures: Vec::with_capacity(MAX_SCHEDULE),
@@ -176,7 +285,21 @@ macro_rules! handle {
 pub unsafe extern "C" fn engine_render(h: *mut Handle, n: usize) -> *const f32 {
     let h = handle!(h);
     let n = n.min(MAX_RENDER);
-    h.engine.render(&mut h.out[..n]);
+    let mut rest = &mut h.out[..n];
+    // Only split a render call while pressure or brightness is changing. Carry the
+    // step's remaining frames across calls, including nonstandard render quanta.
+    while h.expression.moving && !rest.is_empty() {
+        if h.expression.remaining == 0 {
+            h.expression.step(&mut h.engine);
+            h.expression.remaining = EXPRESSION_STEP;
+        }
+        let len = h.expression.remaining.min(rest.len());
+        let (now, later) = rest.split_at_mut(len);
+        h.engine.render(now);
+        h.expression.remaining -= len;
+        rest = later;
+    }
+    h.engine.render(rest);
     h.out.as_ptr()
 }
 
@@ -243,7 +366,7 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
     let h = handle!(h);
     let v = &h.values;
-    let p = SourcePatch {
+    let mut p = SourcePatch {
         f0: opt(v[0]),
         glide: opt(v[1]),
         pressure: opt(v[2]),
@@ -257,7 +380,38 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         voiced: opt(v[10]).map(|x| x != 0.0),
         brightness: opt(v[11]),
     };
+    h.expression.authored(&mut p);
     h.engine.set_source(&p);
+}
+
+/// Transient keyboard expression over the pressure and brightness dials. A mode
+/// change or a tune start can settle the original dials immediately.
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_note_expression(h: *mut Handle, pressure: f64, slide: f64, reset: u32) {
+    let h = handle!(h);
+    if reset != 0 {
+        h.expression.reset(&mut h.engine);
+    } else if pressure.is_finite() && slide.is_finite() {
+        let pressure = pressure.clamp(0.0, 1.0);
+        let slide = slide.clamp(-1.0, 1.0);
+        if (pressure, slide) != (h.expression.pressure, h.expression.slide) {
+            h.expression.pressure = pressure;
+            h.expression.slide = slide;
+            h.expression.queue();
+        }
+    }
+}
+
+/// A performance pitch offset on top of the dial or the currently scored vowel.
+/// # Safety
+/// `h` must be a live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn engine_set_note_bend(h: *mut Handle, semitones: f64) {
+    if semitones.is_finite() {
+        handle!(h).engine.set_bend(chimera::math::pow(2.0, semitones.clamp(-96.0, 96.0) / 12.0));
+    }
 }
 
 /// # Safety

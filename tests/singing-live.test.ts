@@ -7,7 +7,7 @@
  */
 import { describe, expect, mock, test } from "bun:test";
 import { initEngine, WasmVoice } from "./harness.ts";
-import type { Gesture } from "../src/wasm/types.ts";
+import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../src/wasm/types.ts";
 const MALE = { female: 0, child: 0 };
 
 await initEngine();
@@ -29,6 +29,10 @@ const fakeEngine = {
     voice.schedule(plan.gestures, 0.03, true);
     return 1;
   },
+  noteExpression: (expression: NoteExpression = NEUTRAL_EXPRESSION, f0?: number, reset = false) => {
+    if (f0 !== undefined) voice.setSource({ f0 });
+    voice.noteExpression(expression, reset);
+  },
   release: (tag: number) => voice.release(tag),
   stopSpeech: () => voice.stop(),
 };
@@ -42,7 +46,7 @@ const engineStub = new Proxy(
   { get: (t, k) => (k in t ? t[k as string] : () => {}), set: (t, k, v) => ((t[k as string] = v), true) },
 );
 mock.module("../src/audio/AudioEngine.ts", () => ({ engine: engineStub }));
-const { useSing, singNoteOn, singNoteOff, playTune, stopSinging, tickSinging } = await import("../src/ui/singing.ts");
+const { useSing, singNoteOn, singNoteOff, expressSungNote, playTune, stopSinging, tickSinging } = await import("../src/ui/singing.ts");
 const gesturesOf = () => voice.score();
 /** breath the score is giving now (strength-weighted activation of breath gestures) */
 const breathNow = () => {
@@ -77,6 +81,141 @@ const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.len
 const cents = (f: number, midi: number) => 1200 * Math.log2(f / midiToHz(midi));
 
 describe("Sing mode, live keys", () => {
+  test("a held vowel bends without moving the words or starting another syllable", () => {
+    stopSinging();
+    voice = new WasmVoice(FS);
+    useSing.getState().setLyrics("Hello there");
+    useSing.getState().setVibrato(0);
+    singNoteOn(60, 96, MALE);
+    const cursor = useSing.getState().cursor;
+    const held = run(0.32);
+    expect(Math.abs(cents(median(held.late(held.f0)), 60))).toBeLessThan(20);
+    expressSungNote(62, { ...NEUTRAL_EXPRESSION, bend: -12, slide: 1 }); // a controller belonging to a different pitch
+    const untouched = run(0.22);
+    expect(Math.abs(cents(median(untouched.late(untouched.f0)), 60))).toBeLessThan(20);
+    const before = voice.state().pressure;
+    expressSungNote(60, { bend: 7, pressure: 0.8, slide: 0.25 });
+    const bent = run(0.32);
+    expect(Math.abs(cents(median(bent.late(bent.f0)), 67))).toBeLessThan(20);
+    expect(median(bent.late(bent.rms))).toBeGreaterThan(1e-4);
+    expect(voice.state().pressure).toBeGreaterThan(before * 1.4);
+    expect(useSing.getState().cursor).toBe(cursor);
+    singNoteOff(60, MALE);
+    stopSinging();
+  });
+
+  test("Web MIDI damper keeps a bent vowel and releases its coda without repeating the lyric", async () => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const port = {
+      id: "pedal-keyboard", name: "Pedal keyboard", state: "connected",
+      onmidimessage: null as ((event: { data: Uint8Array }) => void) | null,
+    };
+    const previous = Object.getOwnPropertyDescriptor(navigator, "requestMIDIAccess");
+    Object.defineProperty(navigator, "requestMIDIAccess", {
+      configurable: true,
+      value: async () => ({ inputs: new Map([[port.id, port]]), onstatechange: null }),
+    });
+    const send = (...bytes: number[]) => port.onmidimessage?.({ data: Uint8Array.from(bytes) });
+    const state = useStore.getState;
+    stopSinging();
+    voice = new WasmVoice(FS);
+    useStore.setState({ started: true, mode: "play", body: MALE, heldNotes: [] });
+    try {
+      state().setMidi(true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(state().midi.status).toBe("on");
+      send(0xb0, 101, 0);
+      send(0xb0, 100, 6);
+      send(0xb0, 6, 2);
+      send(0xb0, 64, 127);
+      send(0x91, 48, 96);
+      send(0x81, 48, 0);
+      expect(state().heldNotes).toEqual([48]);
+      state().setMode("sing");
+      expect(state().heldNotes).toEqual([]);
+      send(0x81, 48, 0); // a late release from Play cannot claim the new mode
+
+      useSing.getState().setLyrics("man goes");
+      useSing.getState().setVibrato(0);
+      send(0xe1, 0, 72); // six semitones on the configured member
+      send(0x91, 48, 96); // the same pitch starts fresh in Sing
+      expect(useSing.getState().cursor).toBe(1);
+      run(0.25);
+      send(0x81, 48, 0);
+      send(0xe1, 0, 64); // channel state for the next physical note
+      const held = run(0.25);
+      expect(state().heldNotes).toEqual([48]);
+      expect(Math.abs(cents(median(held.late(held.f0)), 54))).toBeLessThan(30);
+      expect(useSing.getState().cursor).toBe(1);
+      expect(gesturesOf().some((g) => g.label === "n")).toBe(false);
+
+      send(0xb0, 64, 0);
+      expect(state().heldNotes).toEqual([]);
+      expect(gesturesOf().some((g) => g.label === "n")).toBe(true);
+      const release = run(0.14);
+      expect(release.f0.some((f, i) => i > 15 && release.voicing[i] > 0.4 && Math.abs(cents(f, 54)) < 75)).toBe(true);
+      expect(useSing.getState().cursor).toBe(1);
+
+      useSing.getState().setLyrics("one two three");
+      send(0xb0, 64, 127);
+      send(0x91, 48, 96);
+      send(0x81, 48, 0);
+      expect(useSing.getState().cursor).toBe(1);
+      send(0x91, 48, 96); // the only owner pressed the same key again
+      expect(useSing.getState().cursor).toBe(2);
+      send(0x91, 48, 96); // already physically held, so this is a duplicate
+      send(0x81, 48, 0);
+      send(0xb0, 64, 0);
+      expect(state().heldNotes).toEqual([]);
+      expect(useSing.getState().cursor).toBe(2);
+    } finally {
+      state().setMidi(false);
+      stopSinging();
+      state().setMode("play");
+      if (previous) Object.defineProperty(navigator, "requestMIDIAccess", previous);
+      else Reflect.deleteProperty(navigator, "requestMIDIAccess");
+    }
+  });
+
+  test("the local and Web MIDI owners of one pitch release independently without advancing the lyric", async () => {
+    const { useStore } = await import("../src/ui/store.ts");
+    const state = useStore.getState;
+    state().setMode("play");
+    state().setMode("sing");
+    useStore.setState({ started: true, body: MALE });
+    voice = new WasmVoice(FS);
+    useSing.getState().setLyrics("one two three");
+    useSing.getState().setVibrato(0);
+    const bent = { ...NEUTRAL_EXPRESSION, bend: 6 };
+    try {
+      state().noteOn(48, 96, bent); // hardware owns the pitch, possibly retained by its pedal
+      state().noteOn(48); // the local co-owner temporarily plays it neutral
+      expect(useSing.getState().cursor).toBe(1);
+      const shared = run(0.3);
+      expect(Math.abs(cents(median(shared.late(shared.f0)), 48))).toBeLessThan(30);
+      state().noteOff(48);
+      expect(state().heldNotes).toEqual([48]);
+      const midiOnly = run(0.3);
+      expect(Math.abs(cents(median(midiOnly.late(midiOnly.f0)), 54))).toBeLessThan(30);
+      expect(useSing.getState().cursor).toBe(1);
+      state().noteOff(48, true);
+      expect(state().heldNotes).toEqual([]);
+
+      state().noteOn(52);
+      state().noteOn(52, 96, bent);
+      expect(useSing.getState().cursor).toBe(2);
+      state().noteOff(52, true); // hardware releases first, leaving the local note neutral
+      expect(state().heldNotes).toEqual([52]);
+      const localOnly = run(0.3);
+      expect(Math.abs(cents(median(localOnly.late(localOnly.f0)), 52))).toBeLessThan(30);
+      expect(useSing.getState().cursor).toBe(2);
+      state().noteOff(52);
+      expect(state().heldNotes).toEqual([]);
+    } finally {
+      state().setMode("play");
+    }
+  });
+
   test("each key sings the next syllable at its pitch; legato, melisma and release to silence", () => {
     voice = new WasmVoice(FS);
     useSing.getState().setVibrato(0);

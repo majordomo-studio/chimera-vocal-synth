@@ -1,6 +1,6 @@
 /** Messages between the main thread and the CHIMERA AudioWorklet. */
 import type { HumanArtic } from "../wasm/types.ts";
-import type { VoiceSource, VoiceTelemetry } from "../wasm/types.ts";
+import type { NoteExpression, VoiceSource, VoiceTelemetry } from "../wasm/types.ts";
 import type { Segment, PlannedSegment } from "../wasm/types.ts";
 import type { Gesture } from "../wasm/types.ts";
 import type { CreatureTelemetry } from "../wasm/types.ts";
@@ -19,6 +19,7 @@ export type ToWorklet =
   | { type: "artic"; values: Partial<HumanArtic>; tipFree?: boolean }
   | { type: "source"; values: Partial<VoiceSource> }
   | { type: "gate"; level: number }
+  | { type: "noteExpression"; expression: NoteExpression; f0?: number; reset?: boolean }
   | { type: "telemetry"; enabled: boolean }
   /** gestures planned on the main thread with times relative to "now" (the worklet adds its clock) */
   | { type: "schedule"; gestures: Gesture[]; segments: PlannedSegment[]; end: number; id: number; replace: boolean; lead?: number }

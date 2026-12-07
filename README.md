@@ -28,7 +28,11 @@ for tests and the `chimera` CLI.
 ## What it does
 
 - **Play**: drag the tongue, lips and jaw in a live cutaway of the head; vowel pad, encoders,
-  computer keyboard and Web MIDI.
+  computer keyboard and Web MIDI. Play and Sing follow the pitch wheel and channel pressure.
+  A configured MPE zone adds the sounding key's bend, its slide from where it was pressed, and
+  the zone's controls. Pressure raises the breath and slide moves brightness.
+  A MIDI damper pedal holds released keys in Play and Sing. In MPE, the zone's manager
+  channel controls its pedal.
 - **Speak**: English text (CMUdict with a letter-to-sound fallback), Turkish or Finnish text
   (EN/TR/FI) or IPA, turned into gestures and prosody, with the gestural score and a consonant chart on screen.
   In IPA mode a notice under the box lists the symbols and marks the voice doesn't say

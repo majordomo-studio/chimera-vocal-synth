@@ -14,7 +14,7 @@ import { g2p, zh } from "./speech.ts";
 import { hasHan, lyricsToSyllables, type Lang, type Syllable } from "../wasm/engine.ts";
 import { planSong, planNoteOn, planNoteOff, planMelisma } from "../wasm/engine.ts";
 import { EXHALE_LABEL } from "../wasm/engine.ts";
-import type { Gesture } from "../wasm/types.ts";
+import { NEUTRAL_EXPRESSION, type Gesture, type NoteExpression } from "../wasm/types.ts";
 import { nearestBody, type BodyMix } from "./body.ts";
 import { TUNES } from "../song/tunes.ts";
 import { fitSong, la } from "../song/fit.ts";
@@ -318,8 +318,9 @@ export function clearPluginNotes(): void {
   pluginNote = -1;
 }
 
-export function singNoteOn(midi: number, velocity: number, body: BodyMix): void {
+export function singNoteOn(midi: number, velocity: number, body: BodyMix, expression: NoteExpression = NEUTRAL_EXPRESSION): void {
   stopDemo();
+  engine.noteExpression(expression);
   keys = keys.filter((k) => k !== midi).concat(midi);
   const st = useSing.getState();
   const syls = st.syllables.length ? st.syllables : [AH];
@@ -331,12 +332,18 @@ export function singNoteOn(midi: number, velocity: number, body: BodyMix): void 
   useSing.setState({ cursor: (i + 1) % syls.length });
 }
 
-export function singNoteOff(midi: number, body: BodyMix): void {
+export function expressSungNote(midi: number, expression: NoteExpression): void {
+  if (sounding?.midi === midi) engine.noteExpression(expression);
+}
+
+export function singNoteOff(midi: number, body: BodyMix, expressionOf?: (note: number) => NoteExpression): void {
   keys = keys.filter((k) => k !== midi);
   const s = sounding;
   if (!s || s.midi !== midi) return;
   if (keys.length) {
-    glide(keys[keys.length - 1], "~");
+    const next = keys[keys.length - 1];
+    engine.noteExpression(expressionOf?.(next));
+    glide(next, "~");
     return;
   }
   engine.release(s.tag);
@@ -487,6 +494,7 @@ export function tickSinging(): void {
 /** Stop everything sung (leaving Sing mode, changing body): demo, notes and endings. */
 export function stopSinging(): void {
   stopDemo();
+  engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
   if (sounding) {
     engine.release(sounding.tag);
     engine.release(sounding.tag + 1);

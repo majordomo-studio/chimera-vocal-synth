@@ -1,3 +1,4 @@
+import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 /**
  * Main-thread side of the audio engine: AudioContext + worklet node + analyser, coalesced
  * parameter messages (at most one per animation frame per kind) and telemetry fan-out.
@@ -450,6 +451,14 @@ export class AudioEngine {
 
   setBody(body: BodyMix): void {
     this.send({ type: "body", body });
+  }
+
+  /** A Play strike moves base pitch and bend in one quantum. Older dial pitch must not
+   * overwrite it in the next panel flush. A Sing bend sits above the score's pitch. */
+  noteExpression(expression: NoteExpression = NEUTRAL_EXPRESSION, f0?: number, reset = false): void {
+    if (inPlugin) return;
+    if (f0 !== undefined && this.pendingSource) delete this.pendingSource.f0;
+    this.send({ type: "noteExpression", expression, f0, reset });
   }
 
   gate(level: number): void {

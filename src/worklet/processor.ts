@@ -126,6 +126,14 @@ class ChimeraProcessor extends AudioWorkletProcessor {
         x.engine_set_source(h);
         break;
       }
+      case "noteExpression":
+        if (m.f0 !== undefined) {
+          this.values()[0] = m.f0;
+          x.engine_set_source(h);
+        }
+        x.engine_set_note_bend(h, m.expression.bend);
+        x.engine_set_note_expression(h, m.expression.pressure, m.expression.slide, m.reset ? 1 : 0);
+        break;
       case "gate":
         x.engine_set_gate(h, m.level);
         break;

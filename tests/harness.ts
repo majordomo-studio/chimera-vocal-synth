@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { initChimera } from "../src/wasm/chimera.ts";
 import { writeGestures, fromUtf8 } from "../src/wasm/wire.ts";
-import type { Gesture } from "../src/wasm/types.ts";
+import type { Gesture, NoteExpression } from "../src/wasm/types.ts";
 
 export const WASM_PATH = fileURLToPath(new URL("../src/wasm/chimera.wasm", import.meta.url));
 const bytes = readFileSync(WASM_PATH);
@@ -41,6 +41,10 @@ export class WasmVoice {
   stop(): void {
     this.x.engine_stop_speech(this.h);
   }
+  noteExpression(expression: NoteExpression, reset = false): void {
+    this.x.engine_set_note_bend(this.h, expression.bend);
+    this.x.engine_set_note_expression(this.h, expression.pressure, expression.slide, Number(reset));
+  }
   setGate(level: number): void {
     this.x.engine_set_gate(this.h, level);
   }
@@ -60,12 +64,12 @@ export class WasmVoice {
     return out;
   }
   /** f0, voicing and the oral tube's areas now (resets the telemetry's RMS measurements). */
-  state(): { f0: number; voicing: number; orAreas: Float64Array } {
+  state(): { f0: number; voicing: number; pressure: number; orAreas: Float64Array } {
     const p = this.x.engine_telemetry(this.h);
     const head = new Float64Array(this.x.memory.buffer, p, 16);
     const [nArtic, nPh, nOr] = [head[11], head[12], head[13]];
     const orAreas = new Float64Array(this.x.memory.buffer, p + 8 * (16 + nArtic + nPh), nOr).slice();
-    return { f0: head[3], voicing: head[4], orAreas };
+    return { f0: head[3], voicing: head[4], pressure: head[5], orAreas };
   }
   /** The gesture score (times on the voice clock). */
   score(): Gesture[] {

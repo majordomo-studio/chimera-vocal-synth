@@ -113,6 +113,15 @@ export interface HumanFrame {
   splitIndex: number;
 }
 
+/** The sounding keyboard contact's offset from the authored voice controls. */
+export interface NoteExpression {
+  bend: number;
+  pressure: number;
+  slide: number;
+}
+
+export const NEUTRAL_EXPRESSION: Readonly<NoteExpression> = { bend: 0, pressure: 0, slide: 0 };
+
 export interface VoiceSource {
   f0: number;
   glide: number;

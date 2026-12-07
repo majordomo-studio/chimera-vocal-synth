@@ -5,7 +5,8 @@
  * keyboards/channels end only when the last one lets go. (Tagged releases: crates/chimera/tests/live_control.rs.)
  */
 import { describe, expect, test } from "bun:test";
-import { wasmModule } from "./harness.ts";
+import { wasmModule, WasmVoice } from "./harness.ts";
+import { NEUTRAL_EXPRESSION, type NoteExpression } from "../src/wasm/types.ts";
 import { fromUtf8 } from "../src/wasm/wire.ts";
 
 describe("worklet ordering", () => {
@@ -58,8 +59,57 @@ describe("worklet ordering", () => {
     send({ type: "stopSpeech" });
     block();
     expect(scoreSize()).toBe(0);
+
+    send({ type: "source", values: { glide: 0.005, drift: 0 } });
+    send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, f0: 220 });
+    send({ type: "gate", level: 1 });
+    const output = new Float32Array(128);
+    const pitch = () => {
+      for (let i = 0; i < 20; i++) p.process([], [[output]]);
+      expect(output.some((sample) => Math.abs(sample) > 1e-5)).toBe(true);
+      return new Float64Array(x.memory.buffer, x.engine_telemetry(h), 16)[3];
+    };
+    expect(pitch()).toBeCloseTo(220, 0);
+    send({ type: "noteExpression", expression: { ...NEUTRAL_EXPRESSION, bend: 12 } });
+    expect(pitch()).toBeCloseTo(440, 0);
+    send({ type: "noteExpression", expression: { ...NEUTRAL_EXPRESSION, bend: NaN } });
+    expect(pitch()).toBeCloseTo(440, 0);
+    send({ type: "noteExpression", expression: { ...NEUTRAL_EXPRESSION, bend: -12 }, f0: 660 });
+    expect(pitch()).toBeCloseTo(330, 0);
+    send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, f0: 220 });
+    expect(pitch()).toBeCloseTo(220, 0);
+    const pressure = () => {
+      for (let i = 0; i < 100; i++) p.process([], [[output]]);
+      return new Float64Array(x.memory.buffer, x.engine_telemetry(h), 16)[5];
+    };
+    expect(pressure()).toBeCloseTo(7.2, 1);
+    send({ type: "noteExpression", expression: { ...NEUTRAL_EXPRESSION, pressure: 1 } });
+    expect(pressure()).toBeCloseTo(12.6, 1);
+    send({ type: "source", values: { pressure: 8 } });
+    expect(pressure()).toBeCloseTo(14, 1);
+    send({ type: "noteExpression", expression: NEUTRAL_EXPRESSION, reset: true });
+    expect(pressure()).toBeCloseTo(8, 1);
     expect(posted.filter((m) => m.type === "error")).toEqual([]);
   });
+});
+
+test("the note expression glide follows render samples and changes brightness without changing pressure", () => {
+  const setup = () => {
+    const voice = new WasmVoice();
+    voice.setSource({ f0: 220, drift: 0 });
+    voice.setGate(1);
+    voice.render(6000);
+    return voice;
+  };
+  const direct = setup(), uneven = setup(), plain = setup();
+  const colored = { ...NEUTRAL_EXPRESSION, slide: 0.6 };
+  direct.noteExpression(colored);
+  uneven.noteExpression(colored);
+  const a = direct.render(1024);
+  const b = [...uneven.render(73), ...uneven.render(7), ...uneven.render(944)];
+  expect(Array.from(a)).toEqual(b);
+  expect(Array.from(a)).not.toEqual(Array.from(plain.render(1024)));
+  expect(direct.state().pressure).toBeCloseTo(plain.state().pressure, 8);
 });
 
 describe("MIDI ownership", () => {
@@ -78,7 +128,15 @@ describe("MIDI ownership", () => {
     });
     const plug = (id: string) => inputs.set(id, { id, name: id, state: "connected", onmidimessage: null });
     const msg = (id: string, ...bytes: number[]) => inputs.get(id)!.onmidimessage?.({ data: Uint8Array.from(bytes) });
-    return { access, plug, msg, grant: () => resolve(access), requests: () => requests };
+    const rpn = (id: string, ch: number, parameter: number, data: number, cents?: number) => {
+      msg(id, 0xb0 | ch, 101, 0);
+      msg(id, 0xb0 | ch, 100, parameter);
+      msg(id, 0xb0 | ch, 6, data);
+      if (cents !== undefined) msg(id, 0xb0 | ch, 38, cents);
+      msg(id, 0xb0 | ch, 101, 127);
+      msg(id, 0xb0 | ch, 100, 127);
+    };
+    return { access, plug, msg, rpn, grant: () => resolve(access), requests: () => requests };
   }
 
   test("one note per pitch across keyboards and channels; unplugging releases; disconnect cancels a pending request", async () => {
@@ -117,5 +175,303 @@ describe("MIDI ownership", () => {
     await pending;
     expect(late).toBeNull();
     expect(g2.access.inputs.get("C")!.onmidimessage).toBeNull();
+  });
+
+  test("pitch follows the owning port, channel and manager, including when two inputs hold one note", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("A");
+    f.plug("B");
+    const notes: unknown[][] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, velocity, { bend }) => notes.push(["on", note, velocity, bend]),
+      noteOff: (note) => notes.push(["off", note]),
+      expression: (note, { bend }) => notes.push(["bend", note, bend]),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("A", 0, 6, 2); // lower zone, two members
+      f.rpn("A", 1, 0, 12, 50);
+      f.msg("A", 0xe0, 0, 96); // manager +1
+      f.msg("A", 0xe1, 0, 96); // member +6.25
+      f.msg("A", 0x91, 60, 100);
+      f.msg("A", 0xe2, 0, 32); // another member
+      f.msg("A", 0xb1, 6, 99); // unselected RPN
+      f.msg("B", 0x91, 60, 80);
+      f.msg("B", 0xe1, 0, 32); // ordinary channel, −1 while waiting
+      expect(notes).toEqual([["on", 60, 100, 7.25]]);
+
+      f.msg("A", 0x91, 60, 0);
+      f.msg("B", 0xb1, 121, 0);
+      f.msg("B", 0xb1, 123, 0);
+      expect(notes).toEqual([["on", 60, 100, 7.25], ["bend", 60, -1], ["bend", 60, 0], ["off", 60]]);
+
+      f.rpn("B", 15, 6, 2); // upper zone, two members
+      f.msg("B", 0xef, 0, 96);
+      f.msg("B", 0xee, 0, 32);
+      f.msg("B", 0x9e, 64, 96);
+      expect(notes.at(-1)).toEqual(["on", 64, 96, -23]);
+      const late = f.access.inputs.get("B")!.onmidimessage!;
+      f.plug("B"); // reconnected port, same ID
+      f.access.onstatechange!();
+      late({ data: Uint8Array.of(0x9e, 61, 96) });
+      expect(notes.at(-1)).toEqual(["off", 64]);
+      f.msg("B", 0x9e, 64, 96);
+      expect(notes.at(-1)).toEqual(["on", 64, 96, 0]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("MPE zone reconfiguration, bend ranges, and All Sound Off respect the zone", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("A");
+    f.plug("B");
+    const starts: [number, number][] = [];
+    const bends = new Map<number, number>();
+    const stops: number[] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, _velocity, { bend }) => starts.push([note, bend]),
+      noteOff: (note) => stops.push(note),
+      expression: (note, { bend }) => bends.set(note, bend),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("A", 0, 6, 2);
+      f.rpn("A", 15, 6, 2);
+      f.rpn("A", 15, 0, 8);
+      f.rpn("A", 14, 0, 24); // propagate to the other upper member, never its manager
+      f.msg("A", 0xef, 0, 96);
+      f.msg("A", 0xed, 0, 96);
+      f.msg("A", 0xee, 0, 96);
+      f.msg("A", 0x9d, 64, 96);
+      f.msg("A", 0x9e, 65, 96);
+      f.msg("A", 0x9f, 66, 96);
+      f.msg("A", 0x95, 67, 96); // ordinary channel
+      f.msg("B", 0x91, 68, 96);
+      f.msg("A", 0x90, 59, 96);
+      f.msg("A", 0x91, 60, 96);
+      f.msg("A", 0x92, 61, 96);
+      expect(starts.slice(0, 3)).toEqual([[64, 16], [65, 16], [66, 4]]);
+      f.rpn("A", 0, 6, 16); // reserved count does not resize or reset either zone
+      expect(stops).toEqual([]);
+      expect(bends.size).toBe(0);
+
+      f.msg("A", 0xb0, 120, 0);
+      expect(stops).toEqual([59, 60, 61]);
+      f.rpn("A", 15, 6, 2); // repeated config restores both bend ranges without lifting notes
+      expect(stops).toEqual([59, 60, 61]);
+      expect([bends.get(64), bends.get(65), bends.get(66)]).toEqual([25, 25, 1]);
+
+      f.rpn("A", 15, 6, 1); // channel 14 leaves the upper zone
+      expect(stops).toEqual([59, 60, 61, 64]);
+      f.msg("A", 0x9d, 64, 96);
+      expect(starts.at(-1)).toEqual([64, 0]);
+      f.msg("A", 0xb5, 120, 0); // ordinary channel is still local
+      expect(stops).toEqual([59, 60, 61, 64, 67]);
+      f.msg("A", 0xbf, 120, 0);
+      expect(stops).toEqual([59, 60, 61, 64, 67, 65, 66]);
+      f.msg("B", 0x81, 68, 0);
+      f.msg("A", 0x8d, 64, 0);
+      expect(stops.slice(-2)).toEqual([68, 64]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("channel pressure combines with the manager and slide follows each contact's landing", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("lower");
+    f.plug("upper");
+    const presses: number[] = [];
+    const updates = new Map<number, NoteExpression>();
+    const released: number[] = [];
+    const pending = midi.connectMidi({
+      noteOn: (note, _velocity, values) => {
+        presses.push(note);
+        updates.set(note, values);
+      },
+      noteOff: (note) => released.push(note),
+      expression: (note, values) => updates.set(note, values),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("lower", 0, 6, 2);
+      f.rpn("upper", 15, 6, 2);
+      f.msg("lower", 0xd0, 40);
+      f.msg("lower", 0xd1, 30);
+      f.msg("lower", 0xb1, 74, 33);
+      f.msg("lower", 0x91, 60, 96);
+      expect(updates.get(60)).toEqual({ bend: 0, pressure: 70 / 127, slide: 0 });
+      f.msg("lower", 0xd2, 127);
+      f.msg("lower", 0xd1, 127, 0); // a malformed channel pressure has three bytes
+      expect(updates.get(60)?.pressure).toBe(70 / 127);
+      f.msg("lower", 0xb1, 74, 97);
+      f.msg("lower", 0xb0, 74, 96);
+      f.msg("lower", 0xd0, 127);
+      expect(updates.get(60)).toEqual({ bend: 0, pressure: 1, slide: 96 / 127 });
+
+      f.msg("upper", 0xbe, 74, 38);
+      f.msg("upper", 0xde, 20);
+      f.msg("upper", 0xdf, 10);
+      f.msg("upper", 0x9e, 60, 96);
+      f.msg("upper", 0xbe, 74, 55);
+      f.msg("lower", 0x81, 60, 0);
+      expect(presses).toEqual([60]);
+      expect(released).toEqual([]);
+      expect(updates.get(60)).toEqual({ bend: 0, pressure: 30 / 127, slide: 17 / 127 });
+      f.msg("upper", 0xbf, 121, 0);
+      expect(updates.get(60)).toEqual(NEUTRAL_EXPRESSION);
+      f.msg("upper", 0x8e, 60, 0);
+      expect(released).toEqual([60]);
+      f.msg("upper", 0xde, 127); // no longer changes the released contact
+      expect(updates.get(60)).toEqual(NEUTRAL_EXPRESSION);
+
+      f.msg("upper", 0xd5, 44); // regular channel pressure without a zone
+      f.msg("upper", 0xb5, 74, 127);
+      f.msg("upper", 0x95, 65, 96);
+      expect(updates.get(65)).toEqual({ bend: 0, pressure: 44 / 127, slide: 0 });
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("damper freezes a released MPE finger while channel reuse and same-pitch handoff stay independent", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("MPE");
+    f.plug("keys");
+    const strikes: number[] = [];
+    const releases: number[] = [];
+    const expression = new Map<number, NoteExpression>();
+    const pending = midi.connectMidi({
+      damperEnabled: () => true,
+      noteOn: (note, _velocity, values) => {
+        strikes.push(note);
+        expression.set(note, values);
+      },
+      noteOff: (note) => releases.push(note),
+      expression: (note, values) => expression.set(note, values),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("MPE", 0, 6, 2);
+      f.msg("MPE", 0xe1, 0, 96);
+      f.msg("MPE", 0xd1, 30);
+      f.msg("MPE", 0xb1, 74, 32);
+      f.msg("MPE", 0x91, 60, 96);
+      f.msg("MPE", 0xb1, 74, 48);
+      f.msg("MPE", 0xb0, 64, 64);
+      f.msg("MPE", 0x81, 60, 0);
+      expect(releases).toEqual([]);
+      expect(expression.get(60)).toEqual({ bend: 24, pressure: 30 / 127, slide: 16 / 127 });
+
+      f.msg("MPE", 0xe1, 0, 32);
+      f.msg("MPE", 0xd1, 80);
+      f.msg("MPE", 0xb1, 74, 96);
+      f.msg("MPE", 0x91, 62, 96); // reuse the same member channel for a new physical note
+      expect(expression.get(62)).toEqual({ bend: -24, pressure: 80 / 127, slide: 0 });
+      expect(expression.get(60)).toEqual({ bend: 24, pressure: 30 / 127, slide: 16 / 127 });
+      f.msg("MPE", 0xe0, 0, 96);
+      f.msg("MPE", 0xd0, 16);
+      f.msg("MPE", 0xb0, 74, 80);
+      expect(expression.get(60)).toEqual({ bend: 25, pressure: 46 / 127, slide: 32 / 127 });
+
+      f.msg("keys", 0x90, 60, 96); // a physical contact takes precedence over the sustained owner
+      expect(strikes).toEqual([60, 62]);
+      expect(expression.get(60)).toEqual(NEUTRAL_EXPRESSION);
+      f.msg("MPE", 0x91, 60, 96); // rearms the MPE contact underneath the first physical owner
+      expect(expression.get(60)).toEqual(NEUTRAL_EXPRESSION);
+      f.msg("keys", 0x80, 60, 0);
+      expect(expression.get(60)).toEqual({ bend: -23, pressure: 96 / 127, slide: 16 / 127 });
+      expect(strikes).toEqual([60, 62]);
+      expect(releases).toEqual([]);
+
+      f.msg("MPE", 0x91, 60, 0); // velocity-zero release is sustained too
+      f.msg("MPE", 0xb0, 64, 63);
+      expect(releases).toEqual([60]);
+      f.msg("MPE", 0x81, 62, 0);
+      expect(releases).toEqual([60, 62]);
+    } finally {
+      midi.disconnectMidi();
+    }
+  });
+
+  test("damper is scoped to its port, zone and channel and distinguishes pedal-up, reset and panic", async () => {
+    const midi = await import("../src/ui/midi.ts");
+    const f = fakeMidi();
+    f.plug("A");
+    f.plug("B");
+    let useDamper = true;
+    const released: number[] = [];
+    const pending = midi.connectMidi({
+      damperEnabled: () => useDamper,
+      noteOn: () => {},
+      noteOff: (note) => released.push(note),
+      inputs: () => {},
+    });
+    f.grant();
+    await pending;
+    try {
+      f.rpn("A", 0, 6, 2);
+      f.rpn("A", 15, 6, 2);
+      f.msg("A", 0xb0, 64, 127);
+      f.msg("A", 0xb1, 64, 127);
+      f.msg("A", 0xbf, 64, 127);
+      f.msg("A", 0x91, 60, 96);
+      f.msg("A", 0x92, 61, 96);
+      f.msg("A", 0x9e, 62, 96);
+      f.msg("A", 0x95, 63, 96);
+      f.msg("B", 0x91, 64, 96);
+      f.msg("A", 0x81, 60, 0);
+      f.msg("A", 0xb2, 123, 0);
+      f.msg("A", 0x8e, 62, 0);
+      f.msg("A", 0x85, 63, 0);
+      f.msg("B", 0x81, 64, 0);
+      expect(released).toEqual([63, 64]);
+      f.msg("A", 0xb0, 64, 0);
+      expect(released).toEqual([63, 64, 60, 61]); // the injected member CC64 cannot override manager pedal-up
+      f.msg("A", 0xb1, 64, 0);
+      expect(released).toEqual([63, 64, 60, 61]);
+
+      f.msg("A", 0x9e, 65, 96);
+      f.msg("A", 0xbf, 121, 0);
+      expect(released.at(-1)).toBe(62); // controller reset lifts the pedal, not the pressed key
+      f.msg("A", 0x8e, 65, 0);
+      expect(released.at(-1)).toBe(65);
+
+      f.msg("A", 0xb0, 64, 127);
+      f.msg("A", 0x92, 66, 96);
+      f.msg("A", 0x82, 66, 0);
+      f.msg("A", 0xb0, 120, 0);
+      expect(released.at(-1)).toBe(66);
+
+      f.msg("A", 0x91, 67, 96);
+      f.msg("A", 0x81, 67, 0);
+      f.msg("B", 0x91, 68, 96);
+      f.access.inputs.delete("A");
+      f.access.onstatechange!();
+      expect(released.at(-1)).toBe(67);
+      f.msg("B", 0x81, 68, 0);
+      expect(released.at(-1)).toBe(68);
+
+      useDamper = false;
+      f.msg("B", 0xb1, 64, 127);
+      f.msg("B", 0x91, 69, 96);
+      f.msg("B", 0x81, 69, 0);
+      expect(released.at(-1)).toBe(69);
+    } finally {
+      midi.disconnectMidi();
+    }
   });
 });

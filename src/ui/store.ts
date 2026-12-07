@@ -7,9 +7,10 @@ import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
 import { creatureById } from "../wasm/engine.ts";
 import type { ParamDef } from "../wasm/types.ts";
 import { BEAT_PRESETS, BASS_NOTE, beatReady, parseBeat, type BeatStep } from "../wasm/engine.ts";
-import { singNoteOn, singNoteOff, stopSinging } from "./singing.ts";
+import { singNoteOn, singNoteOff, expressSungNote, stopSinging } from "./singing.ts";
+import { NEUTRAL_EXPRESSION, type NoteExpression } from "../wasm/types.ts";
 import { stopSpeaking } from "./speech.ts";
-import { connectMidi, disconnectMidi, type MidiStatus } from "./midi.ts";
+import { connectMidi, discardMidiNotes, disconnectMidi, type MidiStatus } from "./midi.ts";
 
 export type Mode = "play" | "speak" | "sing" | "bestiary" | "beatbox";
 
@@ -90,8 +91,8 @@ interface State {
   /** Breathe: on (starting the audio first, if need be) or off */
   toggleBreath: () => Promise<void>;
   /** a key went down (velocity 1..127; the on-screen keys send 96) */
-  noteOn: (midi: number, velocity?: number) => void;
-  noteOff: (midi: number) => void;
+  noteOn: (midi: number, velocity?: number, expression?: NoteExpression) => void;
+  noteOff: (midi: number, fromMIDI?: boolean) => void;
   midi: { status: MidiStatus; inputs: string[] };
   setMidi: (on: boolean) => void;
   setView: (v: Partial<ViewOptions>) => void;
@@ -122,12 +123,37 @@ function updateGate(s: { hold: boolean; heldNotes: number[]; mode: Mode; keyCall
   engine.gate(s.hold || (keysBreathe && s.heldNotes.length > 0) ? 1 : 0);
 }
 
+/** Web MIDI and local keys can hold the same pitch. Local keys are neutral while held. */
+const midiExpression = new Map<number, NoteExpression>();
+const localKeys = new Set<number>();
+
+function usesWebExpression(mode: Mode): boolean {
+  return !inPlugin && (mode === "play" || mode === "sing");
+}
+
+function expressionOf(note: number): NoteExpression {
+  return localKeys.has(note) ? NEUTRAL_EXPRESSION : (midiExpression.get(note) ?? NEUTRAL_EXPRESSION);
+}
+
+function refreshNoteExpression(s: State, note: number): void {
+  if (s.mode === "play" && s.heldNotes.at(-1) === note) engine.noteExpression(expressionOf(note));
+  else if (s.mode === "sing") expressSungNote(note, expressionOf(note));
+}
+
+function pitchPlay(note: number): number {
+  const f0 = midiToHz(note);
+  engine.noteExpression(expressionOf(note), f0);
+  return f0;
+}
+
 /** Everything the voice plays from, sent to an engine that knows none of it (a new one). */
 function sendState(s: State) {
   engine.setVolume(s.volume);
   if (!sameBody(s.body, PRESETS.male)) engine.setBody(s.body);
   engine.setSource(s.source);
   engine.setArtic(s.artic, s.tipFree);
+  const last = s.heldNotes.at(-1);
+  if (s.mode === "play" && last !== undefined) engine.noteExpression(expressionOf(last), s.source.f0);
   if (s.mode === "bestiary") engine.setCreature(s.creature, s.cparams[s.creature]);
   if (s.mode === "beatbox") {
     engine.setMic(s.mic);
@@ -185,6 +211,10 @@ export const useStore = create<State>((set, get) => ({
       return;
     }
     session++;
+    discardMidiNotes();
+    midiExpression.clear();
+    localKeys.clear();
+    if (prev === "play") engine.noteExpression(NEUTRAL_EXPRESSION, undefined, true);
     // notes held across the switch would keep breathing into the other voice
     set({ mode: m, heldNotes: [] });
     if (prev === "play" && !get().source.voiced) {
@@ -324,7 +354,15 @@ export const useStore = create<State>((set, get) => ({
   setBody: (b) => {
     session++;
     // the new voice starts without the old one's score: a sung note would hang
-    if (get().mode === "sing") stopSinging();
+    if (get().mode === "sing") {
+      stopSinging();
+      if (!inPlugin) {
+        discardMidiNotes();
+        midiExpression.clear();
+        localKeys.clear();
+        set({ heldNotes: [] });
+      }
+    }
     const f0 = defaultF0(b);
     // nor does speech carry over (and the new voice's clock starts again from zero)
     if (get().mode === "speak") stopSpeaking();
@@ -357,7 +395,16 @@ export const useStore = create<State>((set, get) => ({
     // the audio didn't start: nothing breathes, so the button offers Breathe (a retry) again
     if (!get().started) get().setHold(false);
   },
-  noteOn: (midi, velocity = 96) => {
+  noteOn: (midi, velocity = 96, expression) => {
+    if (usesWebExpression(get().mode)) {
+      const shared = expression === undefined ? midiExpression.has(midi) : localKeys.has(midi);
+      if (expression === undefined) localKeys.add(midi);
+      else midiExpression.set(midi, expression);
+      if (shared) {
+        refreshNoteExpression(get(), midi);
+        return;
+      }
+    }
     const held = get().heldNotes.filter((n) => n !== midi).concat(midi);
     set({ heldNotes: held });
     if (inPlugin) {
@@ -366,34 +413,50 @@ export const useStore = create<State>((set, get) => ({
       engine.pluginNote(midi, true, velocity);
       return;
     }
+    const sound = (s: State) => {
+      if (s.mode === "sing") singNoteOn(midi, velocity, s.body, expressionOf(midi));
+      else if (s.mode === "bestiary") {
+        const pp = creatureById(s.creature)?.params.find((p) => p.role === "pitch");
+        const f = pp ? creatureKeyHz(midi, pp) : undefined;
+        if (s.keyCall) s.playCall(s.keyCall, f);
+        else if (pp && f) s.setCParam(pp.key, f);
+      } else if (s.mode === "beatbox") {
+        // keys hum a bass note under the beat (lips shut, nose open); new hum steps take it too
+        set({ bassNote: midi });
+        if (held.length === 1) s.setArtic({ lipAp: -0.25, velum: 0.9 });
+        s.setSource({ f0: midiToHz(midi) });
+      } else if (s.mode === "play") {
+        const f0 = pitchPlay(midi);
+        set((s) => ({ source: { ...s.source, f0 } }));
+      } else s.setSource({ f0: midiToHz(midi) });
+      updateGate(get());
+    };
     const s = get();
     const press = ++pressSerial;
     pressOf.set(midi, press);
-    // a sung note or a call is a one-off message, lost if sent before the audio exists (held
-    // pitches and breath are resent at startup): send it once audio is up, if still pressed
+    // A sung note or creature call waits until audio exists. Sing uses the owners
+    // still holding the pitch and does not register the pending strike twice.
     if (!s.started && (s.mode === "sing" || (s.mode === "bestiary" && s.keyCall))) {
       const sess = session;
       void s.start().then(() => {
         const t = get();
-        if (t.started && session === sess && pressOf.get(midi) === press) t.noteOn(midi, velocity);
+        if (!t.started || session !== sess || pressOf.get(midi) !== press) return;
+        if (t.mode === "sing") sound(t);
+        else t.noteOn(midi, velocity);
       });
       return;
     }
-    if (s.mode === "sing") singNoteOn(midi, velocity, s.body);
-    else if (s.mode === "bestiary") {
-      const pp = creatureById(s.creature)?.params.find((p) => p.role === "pitch");
-      const f = pp ? creatureKeyHz(midi, pp) : undefined;
-      if (s.keyCall) s.playCall(s.keyCall, f);
-      else if (pp && f) s.setCParam(pp.key, f);
-    } else if (s.mode === "beatbox") {
-      // keys hum a bass note under the beat (lips shut, nose open); new hum steps take it too
-      set({ bassNote: midi });
-      if (held.length === 1) s.setArtic({ lipAp: -0.25, velum: 0.9 });
-      s.setSource({ f0: midiToHz(midi) });
-    } else s.setSource({ f0: midiToHz(midi) });
-    updateGate(get());
+    sound(s);
   },
-  noteOff: (midi) => {
+  noteOff: (midi, fromMIDI = false) => {
+    if (usesWebExpression(get().mode)) {
+      if (fromMIDI) midiExpression.delete(midi);
+      else localKeys.delete(midi);
+      if (localKeys.has(midi) || midiExpression.has(midi)) {
+        refreshNoteExpression(get(), midi);
+        return;
+      }
+    }
     pressOf.delete(midi);
     const held = get().heldNotes.filter((n) => n !== midi);
     set({ heldNotes: held });
@@ -403,25 +466,29 @@ export const useStore = create<State>((set, get) => ({
     }
     const s = get();
     if (s.mode === "sing") {
-      singNoteOff(midi, s.body);
+      singNoteOff(midi, s.body, expressionOf);
       return;
     }
     if (s.mode === "beatbox" && !held.length) s.setArtic({ lipAp: beatReady(s.body).lipAp, velum: NEUTRAL.velum });
     if (held.length) {
       // fall back to the most recent note still held (legato)
       const last = held[held.length - 1];
-      if (s.mode !== "bestiary") s.setSource({ f0: midiToHz(last) });
+      if (s.mode === "play") {
+        const f0 = pitchPlay(last);
+        set((s) => ({ source: { ...s.source, f0 } }));
+      } else if (s.mode !== "bestiary") s.setSource({ f0: midiToHz(last) });
       else if (!s.keyCall) {
         const pp = creatureById(s.creature)?.params.find((p) => p.role === "pitch");
         if (pp) s.setCParam(pp.key, creatureKeyHz(last, pp));
       }
     }
+    if (s.mode === "play" && !held.length) engine.noteExpression();
     updateGate(get());
   },
   setView: (v) => set((s) => ({ view: { ...s.view, ...v } })),
   midi: { status: "off", inputs: [] },
   setMidi: (on) => {
-    const noteOff = (n: number) => get().noteOff(n);
+    const noteOff = (n: number) => get().noteOff(n, true);
     if (!on) {
       disconnectMidi();
       set({ midi: { status: "off", inputs: [] } });
@@ -431,11 +498,17 @@ export const useStore = create<State>((set, get) => ({
     // the click that connects is also the gesture that may start audio
     void get().start();
     connectMidi({
-      noteOn: (n, v) => {
+      noteOn: (n, v, expression) => {
         void get().start();
-        get().noteOn(n, v);
+        get().noteOn(n, v, usesWebExpression(get().mode) ? expression : undefined);
       },
       noteOff,
+      expression: (n, expression) => {
+        if (!midiExpression.has(n)) return;
+        midiExpression.set(n, expression);
+        refreshNoteExpression(get(), n);
+      },
+      damperEnabled: () => usesWebExpression(get().mode),
       inputs: (names) => set({ midi: { status: "on", inputs: names } }),
     }).catch(() => {
       if (get().midi.status === "connecting") set({ midi: { status: "denied", inputs: [] } });
@@ -448,6 +521,9 @@ engine.onStatus(() => useStore.setState({ lightAudio: engine.light, overloaded: 
 // old engine's), and the rest is sent again
 engine.onRebuilt(() => {
   session++;
+  discardMidiNotes();
+  midiExpression.clear();
+  localKeys.clear();
   stopSinging();
   stopSpeaking();
   useStore.setState({ heldNotes: [] });
