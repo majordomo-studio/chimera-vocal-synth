@@ -3419,10 +3419,8 @@ html.in-browser .resize-grip {
 .voice-controls .voice-controls-face {
   --voice-face-inset: 14px;
   grid-column: 1 / -1;
-  padding-inline: var(--voice-face-inset);
+  padding: var(--voice-face-inset);
 }
-
-:is(.voice-controls-play, .voice-controls-sing) .voice-controls-face { padding-block: 14px 0; }
 
 .voice-controls .enc-row {
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
@@ -3432,7 +3430,6 @@ html.in-browser .resize-grip {
 :is(.voice-controls-speak, .voice-controls-beatbox) .voice-controls-face {
   --voice-face-inset: var(--app-inline-padding);
   min-height: 0;
-  padding-block: var(--app-inline-padding) 0;
 }
 
 .voice-controls .enc-pages {
